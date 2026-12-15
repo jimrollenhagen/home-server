@@ -12,6 +12,8 @@ domain XML. Build plan and rationale: `PLAN.md`.
       hyper/            the host: disko layout, networking, libvirtd, define-oneshot
       plex/             Plex VM (VLAN 20) + domain.xml
       edge/             Caddy VM (VLAN 30) + domain.xml
+      agent/            Hermes + automation VM (VLAN 20) + domain.xml
+      arr/              *arr stack in docker (VLAN 20) + domain.xml — see PLAN-arr.md
 
 Everything is driven from `modules/constants.nix`. Change an address there and rebuild.
 
@@ -60,7 +62,7 @@ Create these networks (Settings → Networks), all "Router" enabled:
 | VLAN | Name | Subnet        | Notes |
 |------|------|---------------|-------|
 | 10   | mgmt | 10.10.10.0/24 | host 10.10.10.10 |
-| 20   | apps | 10.20.0.0/24 | plex 10.20.0.20 |
+| 20   | apps | 10.20.0.0/24 | plex 10.20.0.20, agent 10.20.0.30, arr 10.20.0.40 |
 | 30   | edge | 10.30.0.0/24 | caddy 10.30.0.10 |
 | 40   | dev  | 10.40.0.0/24 | unused |
 | 50   | iot  | 10.50.0.0/24 | unused |
@@ -75,10 +77,12 @@ DNS, or DigitalOcean if you want them externally):
 |---|---|---|
 | `hyper.mgmt.rollenhagen.me` | 10.10.10.10 | `networking.domain = net.host.domain` |
 | `plex.apps.rollenhagen.me` | 10.20.0.20 | `networking.domain = net.plex.domain` |
+| `agent.apps.rollenhagen.me` | 10.20.0.30 | `networking.domain = net.agent.domain` |
+| `arr.apps.rollenhagen.me` | 10.20.0.40 | `networking.domain = net.arr.domain` |
 | `edge.rollenhagen.me` | 10.30.0.10 | `networking.domain = net.edge.domain` |
 
 The NixOS side only gives each machine its own identity (`hostname -f`, the
-`127.0.1.1` line in `/etc/hosts`); name *resolution* still comes from DNS. All three
+`127.0.1.1` line in `/etc/hosts`); name *resolution* still comes from DNS. All five
 subdomains are defined in `modules/constants.nix`.
 
 Firewall rules to add (UniFi → Firewall):
@@ -86,6 +90,7 @@ Firewall rules to add (UniFi → Firewall):
 - WAN → `10.30.0.10` TCP 80, 443 (only if you want remote access)
 - `edge` (10.30.0.0/24) → `10.20.0.20` TCP 32400
 - mgmt → everything TCP 22 (for `nixos-rebuild --target-host`)
+- WAN → `10.20.0.40` TCP+UDP 51413, only if you want inbound torrent peers (see §6, Arr VM)
 - default: block inter-VLAN NEW connections you did not list
 
 ---
@@ -166,12 +171,18 @@ Guest disks do need to exist, and the parent dataset first (`zfs create -p` also
     sudo zfs create -V 64G -s -o volblocksize=16K ark/vm/plex-os
     sudo zfs create -V 32G -s -o volblocksize=8K  ark/vm/plex-config
     sudo zfs create -V 32G -s -o volblocksize=16K ark/vm/edge-os
+    sudo zfs create -V 64G -s -o volblocksize=16K ark/vm/arr-os
+    sudo zfs create -V 32G -s -o volblocksize=8K  ark/vm/arr-config
 
     sudo mkfs.ext4 -L plex-config /dev/zvol/ark/vm/plex-config
+    sudo mkfs.ext4 -L arr-config  /dev/zvol/ark/vm/arr-config
 
 Do not `mkfs` the `-os` zvols — the guest image is written straight into those. The
-`plex-config` volume is Plex's SQLite database: a real block device in the guest, which
-is the whole reason it is not on `virtiofs`.
+`plex-config` and `arr-config` volumes hold SQLite databases: a real block device in the
+guest, which is the whole reason they are not on `virtiofs`.
+
+(`agent-os` is created by `scripts/create-agent-vm.sh`, which also writes the image and
+starts the domain.)
 
 Optional, if you later want the library on its own dataset:
 
@@ -193,6 +204,18 @@ inode, so expect a pause on a large library. The lighter-touch alternative is
 `sudo chmod -R o+rX <path>` (world-readable, no group change), which is fine on a
 single-admin box and avoids the group chgrp entirely.
 
+**The arr VM mounts the same tree read-write**, so it needs write access on the whole
+`/srv/ark/ephemeral/media` (both `media/` and `torrents/`), not just `media/media`:
+
+    sudo chgrp -R qemu-libvirtd /srv/ark/ephemeral/media
+    sudo chmod -R g+rwX /srv/ark/ephemeral/media
+
+One consequence worth knowing before it surprises you: `virtiofsd` runs unprivileged, so
+it cannot `chown` on the guest's behalf. Files the arr containers create arrive on the
+host owned by **`qemu-libvirtd`**, not by `1000` — that is what makes them readable by
+plex's own virtiofsd (same user) and by `jim` through the group. The `chgrp` covers the
+files that exist now; new files are owned by the daemon and inherit its group.
+
 ---
 
 ## 5. Build the guest images
@@ -200,6 +223,7 @@ single-admin box and avoids the group chgrp entirely.
     nix build .#plex-image --out-link result-plex
     nix build .#edge-image --out-link result-edge
     nix build .#agent-image --out-link result-agent
+    nix build .#arr-image --out-link result-arr
 
 Each produces a directory holding one qcow2 whose name carries the nixpkgs revision
 (`nixos-image-qcow2-26.11.<date>.<rev>-x86_64-linux.qcow2`), so glob it. (Equivalent native
@@ -209,9 +233,10 @@ into the zvols:
     sudo qemu-img convert -O raw result-plex/*.qcow2 /dev/zvol/ark/vm/plex-os
     sudo qemu-img convert -O raw result-edge/*.qcow2 /dev/zvol/ark/vm/edge-os
     sudo qemu-img convert -O raw result-agent/*.qcow2 /dev/zvol/ark/vm/agent-os
+    sudo qemu-img convert -O raw result-arr/*.qcow2 /dev/zvol/ark/vm/arr-os
 
 The zvols themselves are created by hand first (`zfs create -V 64G ark/vm/plex-os`, and
-the same for `edge-os` at 32 G and `agent-os` at 64 G).
+the same for `edge-os` at 32 G, `agent-os` at 64 G and `arr-os` at 64 G).
 
 ### 5.5 Importing an existing Plex config (optional)
 
@@ -348,6 +373,34 @@ On hyper, `sudo scripts/create-agent-vm.sh` does the disk and domain steps in on
 (create the zvol, build the image, write it, define and start); it refuses to overwrite a
 disk that already holds a filesystem unless `FORCE=1`.
 
+### Arr VM / docker stack
+
+`arr` (10.20.0.40) runs transmission, sonarr, radarr and overseerr in docker containers —
+one systemd unit per container, declared in `hosts/arr/default.nix` via
+`virtualisation.oci-containers`. No compose file is involved at runtime; the containers
+are part of the NixOS configuration, so a `switch` restarts the ones whose definition
+changed.
+
+Two mounts, and the difference is the point:
+
+- `/media` — virtiofs, **read-write**, from `/srv/ark/ephemeral/media` on the host. Same
+  path and same layout the old compose stack used, so nothing in any database moves.
+- `/srv/config` — the `arr-config` zvol (ext4). sonarr/radarr/overseerr SQLite and
+  transmission's resume state live here. **Not** virtiofs: SQLite over a FUSE-backed
+  filesystem corrupts.
+
+Per container, `/srv/config/<app>` is mounted at the path that app expects (`/config`, or
+`/app/config` for overseerr), and `/media[/torrents]` at `/media` and `/downloads`.
+
+Ports: 8989 sonarr, 7878 radarr, 5055 overseerr, 9091 transmission UI, 51413 transmission
+peers. Those are published by docker, which bypasses the NixOS firewall — reachable from
+anything that can route to VLAN 20, no rule needed. Add Caddy `reverse_proxy` hosts on
+`edge` when you want names and TLS; see `PLAN-arr.md` §1.2.
+
+Importing the old stack's state — the zvol, the rsync, transmission's `download-dir`, and
+the media write permissions — is `PLAN-arr.md` §4, in order. Nothing in `arr` has been run
+against the lab yet.
+
 ---
 
 ## 7. Day-2
@@ -358,6 +411,7 @@ disk that already holds a filesystem unless `FORCE=1`.
     scripts/deploy.sh plex
     scripts/deploy.sh edge
     scripts/deploy.sh agent
+    scripts/deploy.sh arr
 
 `scripts/deploy.sh <host> [switch|boot|test]` reads the target's FQDN out of the
 configuration (`networking.fqdn`), builds on hyper, copies the closure and switches as

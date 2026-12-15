@@ -123,6 +123,8 @@
       ${pkgs.libvirt}/bin/virsh autostart edge
       ${pkgs.libvirt}/bin/virsh define ${./../agent/domain.xml}
       ${pkgs.libvirt}/bin/virsh autostart agent
+      ${pkgs.libvirt}/bin/virsh define ${./../arr/domain.xml}
+      ${pkgs.libvirt}/bin/virsh autostart arr
     '';
   };
 
