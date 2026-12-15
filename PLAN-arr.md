@@ -34,9 +34,10 @@ fsync. The failure mode is not "it doesn't start" — it starts, works for a wee
 the database is half-written. Same reasoning that put plex's DB on `/dev/disk/by-label/plex-config`
 rather than in its virtiofs mount.
 
-So: `zfs create -V 32G ark/vm/arr-config` + ext4 + a one-time rsync of the four directories
-into it (§4). Cost is a copy and up to 32 GB of duplicate state for as long as the old
-directories are kept; the old directories stay untouched, which is the rollback.
+So: `zfs create -V 16G ark/vm/arr-config` + ext4 + a one-time rsync of the four directories
+into it (§4). Cost is a copy and 16 GB of duplicate state for as long as the old directories
+are kept; the old directories stay untouched, which is the rollback. (Measured: the four
+directories are 390 MB today — §4.0.)
 
 The alternative if you want zero copying: export `/srv/ark/ephemeral` over **NFS** from
 `hyper` and mount it in the guest. One authority, real locks, no uid games — it works, and
@@ -121,6 +122,11 @@ Every container-internal path is unchanged, so sonarr's root folder `/media/medi
 transmission's `/downloads/...` still point at real files. Nothing in any database is
 edited and no bind-mount shim is needed.
 
+**The library is never copied, and that is what keeps the hardlinks intact.** 2,665 of the
+2,759 files in `media/media` are hardlinks into `media/torrents` (verified against the live
+pool — §4.0). Any design that copied the library would either duplicate that 5 TB or break
+the links; exporting the tree in place does neither.
+
 ### 3.2 The `arr` network, for one reason
 
 sonarr and radarr reach transmission at hostname **`transmission`** — docker DNS on the old
@@ -148,6 +154,55 @@ updating an image is a config edit and a rebuild, not a silent upstream change.
 
 Nothing here has been run. Order matters.
 
+### 4.0 What I checked against the live pool (`agent@hyper`, 2026-12-15)
+
+**The library is hardlinked into the torrents, and nothing in this plan copies the library.**
+2,665 of the 2,759 files under `media/media` share an inode with a file under
+`media/torrents`; sample: `movies/Rudolph the Red-Nosed Reindeer (1964)/…Remux-2160p.mkv`,
+inode 1254747, link count 2, the same inode at
+`torrents/complete/Rudolph.the.Red-Nosed.Reindeer.1964.UHD.BluRay.2160p…-FraMeSToR`. Both
+paths report device 41, i.e. one filesystem (`ark` itself; `zfs list -r ark` has no
+`ephemeral` dataset). So:
+
+- the media tree is **exported live at `/media`, never copied** — hardlinks are neither
+  duplicated nor broken, and no space is spent on a second copy;
+- the only thing rsync'd is the four config directories, and they contain **zero
+  hardlinks** (1,613 / 601 / 464 / 38 files, none with link count > 1), so there is no
+  stray big file to duplicate into the zvol;
+- inside the guest, `/downloads` is `/media/torrents` and `/media` is `/media` — the same
+  mount, so a `link()` from one to the other is a real hardlink, exactly as before. This is
+  the property that has to survive; §4.8 has the one-command check for it.
+
+**Measured sizes:** `transmission` 56 M, `sonarr` 201 M, `radarr` 132 M, `overseerr`
+1.4 M — about **390 MB** total. The zvol is therefore sized at 16 G, not 32.
+
+**What the databases say** (queried out of copies of `sonarr.db` / `radarr.db`):
+
+| | sonarr | radarr |
+|---|---|---|
+| root folder | `/media/media/tv/` (49 series, all under it) | `/media/media/movies/` (68 movies, all under it) |
+| download client | host `transmission`, 9091, urlBase `/transmission/` | same |
+| remote path mapping | `transmission:/downloads/` → `/media/torrents/` | same |
+
+That is exactly what `hosts/arr/default.nix` reproduces: container name `transmission` on a
+named network, `/media` and `/downloads` mounted where they were, root folders untouched.
+The remote-path mapping is what let sonarr read transmission's `/downloads/…` paths when it
+had no `/downloads` mount of its own; it stays valid because both paths are unchanged.
+
+**Permissions, measured:** every file and directory under `media` is already
+`jim:qemu-libvirtd`; 12,347 of 12,453 files are mode 664 (group-writable already), 106 files
+are 644 and 192 directories 755. So the `chgrp` in §4.6 is effectively already done and the
+`chmod` changes ~300 inodes, not the whole library.
+
+**One thing that is not clean:** `sonarr.db-wal`, `sonarr.db-shm` and a stale `sonarr.pid`
+are present — the old stack was not shut down cleanly. Copying a database with an
+un-checkpointed WAL is how this migration corrupts itself, so §4.2 (stop the stack, let it
+checkpoint or die) is a precondition, not a courtesy.
+
+**Not verifiable as `agent`:** `transmission/settings.json` and `resume/*.resume` are mode
+600 owned by `jim`, so the download-dir check (§4.5) still has to be run as root or as
+`jim`.
+
 1. **Confirm the old state is where you think it is.** On the old host (or wherever `ark`
    is mounted now):
 
@@ -158,20 +213,28 @@ Nothing here has been run. Order matters.
    are `/srv/ark/ephemeral/{transmission,sonarr,radarr,overseerr}`. If any is missing,
    stop — it changes §4.4.
 
-2. **Stop the old stack.** A live SQLite database copied byte-for-byte opens cleanly and
-   corrupts days later.
+2. **Stop the old stack, and make sure it stays stopped.** A live SQLite database copied
+   byte-for-byte opens cleanly and corrupts days later, and this stack is not currently
+   clean — `sonarr.db-wal` and `sonarr.db-shm` are on disk with a stale `sonarr.pid`
+   (§4.0). After the `down`, confirm no container is still writing:
 
        cd /path/to/homelab-old && docker compose -f arr.yaml down
+       docker ps --filter name='transmission|sonarr|radarr|overseerr'
+       ls -l /srv/ark/ephemeral/sonarr/sonarr.db-wal    # gone, or a clean checkpoint
+
+   If the `-wal` is still there and still growing, something is running: find it before
+   copying.
 
 3. **Create and format the volumes** (on `hyper`):
 
        sudo zfs create -V 64G -s -o volblocksize=16K ark/vm/arr-os
-       sudo zfs create -V 32G -s -o volblocksize=8K  ark/vm/arr-config
+       sudo zfs create -V 16G -s -o volblocksize=8K  ark/vm/arr-config
        sudo mkfs.ext4 -L arr-config /dev/zvol/ark/vm/arr-config
 
-   The `-os` zvol stays unformatted; the image is written into it raw. Check `du -sh`
-   against 32 GB in step 1 first — `zfs set volsize=64G` then an online `resize2fs` grows
-   it later if needed.
+   The `-os` zvol stays unformatted; the image is written into it raw. 16 G against 390 MB
+   of measured state leaves room for years of `MediaCover` and database growth, and
+   `sudo zfs set volsize=32G ark/vm/arr-config` + an online `resize2fs` grows it if that is
+   ever wrong.
 
 4. **Copy the state into the volume:**
 
@@ -196,17 +259,31 @@ Nothing here has been run. Order matters.
    files: change it to `/downloads/…` in that file while the volume is mounted, or set it
    in the UI afterwards, then let transmission recheck the torrents.
 
-6. **Make the media tree writable by the guest.** `virtiofsd` runs as the unprivileged QEMU
-   user on NixOS — `qemu-libvirtd:qemu-libvirtd` — and with an unprivileged daemon the
-   guest's writes land on the host with *that* owner, not `1000`:
+6. **Make the media tree writable by the guest.** `virtiofsd` runs as `qemu-libvirtd`
+   (uid/gid **301** on this host — `getent passwd qemu-libvirtd`), and it performs the
+   guest's operations *as itself*, not as the uid the guest asked for. Two consequences that
+   matter:
 
-       sudo chgrp -R qemu-libvirtd /srv/ark/ephemeral/media
+   - access control is the daemon's, so a 664 file whose owner is `301` is still writable
+     from guest uid 1000 — the guest's idea of "who owns this" is cosmetic. What has to be
+     true is that **uid 301 can write**, which is why the group bit on the tree is the thing
+     to fix, not the owner.
+   - files the guest creates land on the host as `qemu-libvirtd:qemu-libvirtd`, not `jim`.
+     Both virtiofsd instances (this one and plex's read-only export) are 301, so plex reads
+     them for free — but `jim` will need `sudo` for those files, or membership of the
+     `qemu-libvirtd` group, or a later `chgrp`.
+
+   Measured state: every entry under `media` is already `jim:qemu-libvirtd`; 12,347 of
+   12,453 files are 664 and 16,000-odd directory entries are 775, but **106 files are 644
+   and 192 directories 755** — the daemon cannot write in those, and an \*arr import that
+   tries to rename inside one fails with a permission error. So:
+
+       getent passwd qemu-libvirtd            # expect uid/gid 301
        sudo chmod -R g+rwX /srv/ark/ephemeral/media
-       getent group qemu-libvirtd      # confirm the group exists before the chgrp
 
-   This is the same user plex's read-only `virtiofsd` runs as, which is why files the arr
-   containers create are immediately readable by plex. `jim` gets access through the group.
-   It is metadata only, but it walks every inode — expect a pause on a large library.
+   `chgrp -R qemu-libvirtd` is a no-op on this tree today (it is already the group); keep it
+   only if some entry drifted. The `chmod` is metadata only and changes ~300 inodes, so it
+   is seconds, not the "pause on a large library" of a full walk-and-rewrite.
 
 7. **Build the image, write it, define, start:**
 
@@ -222,6 +299,22 @@ Nothing here has been run. Order matters.
    `http://10.20.0.40:8989` — the library should already be there with its root folder
    intact, and a torrent should show as seeding after the recheck.
 
+   **Then the check that actually proves the ownership model and the hardlinks:** let one
+   download import, and inside the guest:
+
+       findmnt -no FSTYPE,SOURCE /media /srv/config
+       stat -c '%h %d %i %n' "/media/media/tv/<Show>/<episode>.mkv"
+
+   Link count **2** and the same inode under `/media/torrents` means sonarr hardlinked
+   instead of copying, exactly as the old stack did. A `1` means it copied: the files would
+   silently double in size, and plex would then be serving a second copy. `/downloads` and
+   `/media` are the same mount inside the guest, so a `link()` between them cannot fail with
+   `EXDEV` — if it does, the mounts are not what this plan says they are.
+
+   On the host, `ls -ln` the new file: if the owner is **301** rather than `1000`, that is
+   the expected outcome of an unprivileged `virtiofsd` (§4.6), not a bug — and it is why
+   plex can read what arr writes.
+
 9. **Plex is unaffected.** It keeps its read-only mount; new downloads appear under
    `/media/media/…` the same way they did before.
 
@@ -236,14 +329,19 @@ Nothing here has been run. Order matters.
 
 ## 6. Not tested here
 
-- the two zvols, the mkfs, the rsync, and the chown (need the real `ark`);
+- the two zvols, the mkfs, the rsync, and the chmod (need the real `ark`);
 - `qemu-img convert` into `arr-os`, `virsh define`, first boot;
-- **virtiofs with `accessmode='passthrough'` and writes** — plex has only ever mounted this
-  export read-only. Writes arrive owned by `qemu-libvirtd` (§4.6); confirm with
-  `touch /media/torrents/x` inside the guest and `ls -ln` on the host;
+- **writes through virtiofs** — plex has only ever mounted this export read-only. Two
+  specific unknowns, both covered by the §4.8 check: whether a `link()` from `/downloads`
+  to `/media` succeeds through the export (it must — same mount), and whether libvirt's
+  `virtiofsd` lands new files as uid 301 rather than 1000. Libvirt 12.8 starts virtiofsd
+  without `--modcaps`, so it has no `CAP_CHOWN`; the expectation is 301, and the guest's
+  access still works because the daemon does the syscalls as itself;
 - whether the copied `settings.json`/databases were written by exactly these image tags.
   If sonarr or radarr complains that the database is from a newer version, the pin is wrong
-  and the migration order in §1.3 has to be redone on the old host.
+  and the migration order in §1.3 has to be redone on the old host;
+- `transmission/settings.json` was unreadable as `agent` (mode 600, owner `jim`), so the
+  `download-dir` value in §4.5 is still an assumption, not a measurement.
 
 ## 7. Deliberately not in this change
 

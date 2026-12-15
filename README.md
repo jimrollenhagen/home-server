@@ -172,7 +172,7 @@ Guest disks do need to exist, and the parent dataset first (`zfs create -p` also
     sudo zfs create -V 32G -s -o volblocksize=8K  ark/vm/plex-config
     sudo zfs create -V 32G -s -o volblocksize=16K ark/vm/edge-os
     sudo zfs create -V 64G -s -o volblocksize=16K ark/vm/arr-os
-    sudo zfs create -V 32G -s -o volblocksize=8K  ark/vm/arr-config
+    sudo zfs create -V 16G -s -o volblocksize=8K  ark/vm/arr-config
 
     sudo mkfs.ext4 -L plex-config /dev/zvol/ark/vm/plex-config
     sudo mkfs.ext4 -L arr-config  /dev/zvol/ark/vm/arr-config
@@ -205,16 +205,22 @@ inode, so expect a pause on a large library. The lighter-touch alternative is
 single-admin box and avoids the group chgrp entirely.
 
 **The arr VM mounts the same tree read-write**, so it needs write access on the whole
-`/srv/ark/ephemeral/media` (both `media/` and `torrents/`), not just `media/media`:
+`/srv/ark/ephemeral/media` (both `media/` and `torrents/`), not just `media/media`. The tree
+is already `jim:qemu-libvirtd` throughout and almost entirely group-writable (measured
+2026-12-15: 12,347 of 12,453 files are 664), but 106 files are still 644 and 192 directories
+755 — the daemon cannot write in those, and an import that renames inside one fails:
 
+    getent passwd qemu-libvirtd          # expect uid/gid 301 on NixOS
     sudo chgrp -R qemu-libvirtd /srv/ark/ephemeral/media
     sudo chmod -R g+rwX /srv/ark/ephemeral/media
 
-One consequence worth knowing before it surprises you: `virtiofsd` runs unprivileged, so
-it cannot `chown` on the guest's behalf. Files the arr containers create arrive on the
-host owned by **`qemu-libvirtd`**, not by `1000` — that is what makes them readable by
-plex's own virtiofsd (same user) and by `jim` through the group. The `chgrp` covers the
-files that exist now; new files are owned by the daemon and inherit its group.
+Two consequences worth knowing before they surprise you. `virtiofsd` runs unprivileged and
+performs the guest's operations as itself, so (a) **access control is the daemon's, not the
+guest's** — a 664 file is writable from the guest whatever uid the guest thinks owns it, and
+what has to be true is that uid 301 can write; and (b) files the arr containers create
+arrive on the host owned by **`qemu-libvirtd` (301)**, not by `1000`. That is exactly what
+lets plex's own virtiofsd (also 301) read them. `jim` will need `sudo`, or membership of
+`qemu-libvirtd`, to touch those files from the host.
 
 ---
 
