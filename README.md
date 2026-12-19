@@ -17,6 +17,19 @@ domain XML. Build plan and rationale: `PLAN.md`.
 
 Everything is driven from `modules/constants.nix`. Change an address there and rebuild.
 
+Where the written-down things live:
+
+    PLAN.md            the host, storage, network and build-order design (M1-M8)
+    PLAN-agent.md      the agent VM, lab-wide herdr, machine account for updates
+    PLAN-arr.md        the *arr VM: why config is on a zvol and media is exported live
+    PLAN-assistant.md  the personal-assistant setup and the dot hand-off
+    TODO.md            what is left, and the decisions that block it
+    MIGRATION.md       moving Hermes from agent1 into the lab
+    MIGRATION-arr.md   turning the arr VM on, step by step with a check after each one
+
+The `MIGRATION-*.md` files are the executable ones: preconditions as a checklist, one step
+per block, and an observable check after every step.
+
 ---
 
 ## 0. Before you touch anything
