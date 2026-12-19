@@ -2474,3 +2474,18 @@ onboarding:
   seen:
     busy_input_prompt: true
     tool_progress_prompt: true
+
+# =============================================================================
+# Personal assistant ("dot") settings
+# =============================================================================
+# Jim is in Michigan. Cron expressions (the 4am brief) are read in this zone,
+# so DST is handled by the scheduler rather than by shifting UTC times twice a year.
+timezone: "America/Detroit"
+
+# The browser Webapp, served by the gateway. Loopback only: reach it from the
+# laptop with `ssh -L 9120:127.0.0.1:9120 agent@agent.apps.rollenhagen.me`
+# until Tailscale Serve fronts it (needed for Hermes Mobile on iOS).
+webapp:
+  enabled: true
+  host: "127.0.0.1"
+  port: 9120

@@ -30,6 +30,11 @@
     # `scripts/deploy.sh agent`. Secrets are NOT in this file.
     configFile = ../hermes/config.yaml;
 
+    # The persona and the personal-assistant rules (what it may do alone in
+    # Gmail, Calendar and Todoist, and what needs Jim). Versioned here for the
+    # same reason as config.yaml; edit, commit, deploy.
+    hermesHomeFiles."SOUL.md" = ../hermes/SOUL.md;
+
     # Puts the CLI on PATH and exports HERMES_HOME system-wide, so an
     # interactive `hermes` shares state with the gateway instead of making a
     # second ~/.hermes.
