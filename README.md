@@ -12,7 +12,7 @@ domain XML. Build plan and rationale: `PLAN.md`.
       hyper/            the host: disko layout, networking, libvirtd, define-oneshot
       plex/             Plex VM (VLAN 20) + domain.xml
       edge/             Caddy VM (VLAN 30) + domain.xml
-      agent/            Hermes + automation VM (VLAN 20) + domain.xml
+      agent/            Hermes + automation VM (VLAN 20) + domain.xml — personal assistant: PLAN-assistant.md
       arr/              *arr stack in docker (VLAN 20) + domain.xml — see PLAN-arr.md
 
 Everything is driven from `modules/constants.nix`. Change an address there and rebuild.
