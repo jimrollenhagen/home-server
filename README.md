@@ -404,7 +404,8 @@ anything that can route to VLAN 20, no rule needed. Add Caddy `reverse_proxy` ho
 `edge` when you want names and TLS; see `PLAN-arr.md` §1.2.
 
 Importing the old stack's state — the zvol, the rsync, transmission's `download-dir`, and
-the media write permissions — is `PLAN-arr.md` §4, in order. Nothing in `arr` has been run
+the media write permissions — is `MIGRATION-arr.md`, step by step with a check after each
+one. The reasoning behind each choice is `PLAN-arr.md`. Nothing in `arr` has been run
 against the lab yet.
 
 ---

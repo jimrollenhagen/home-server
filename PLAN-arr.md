@@ -152,7 +152,8 @@ updating an image is a config edit and a rebuild, not a silent upstream change.
 
 ## 4. Bringing the existing data over (install day)
 
-Nothing here has been run. Order matters.
+The executable order — with a check after every step — is `MIGRATION-arr.md`. This section
+is the reasoning; that file is what you run. Nothing here has been run yet.
 
 ### 4.0 What I checked against the live pool (`agent@hyper`, 2026-12-15)
 
