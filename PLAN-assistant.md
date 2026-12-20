@@ -90,31 +90,45 @@ are instructions in SOUL.md), no Activity dashboard, no phone calls.
 5. DM the bot in Slack, then start a Hermes session and say "continue
    PLAN-assistant.md".
 
-## Agent: after Slack works
+## Done (agent session, 2026-12-20)
 
-1. Check the Slack DM round trip. Set the DM as the Slack home channel
-   (`SLACK_HOME_CHANNEL` in .env, or `/sethome` in the DM).
-2. Check that the Gmail send tools Jim disabled are gone from the toolset.
-   Test-call Google Calendar (list today's events).
-3. Create the morning brief:
-   - schedule `0 4 * * *` (agent time zone), deliver to Slack home
-   - content: today's calendar; Todoist items due today or overdue; email
-     from the last 24h that needs Jim (replies owed, deadlines, anything from
-     a person rather than a list); drafts waiting for review. Short; skip
-     empty sections.
-4. Create the background check:
-   - schedule every 3h from 07:00 to 19:00 Eastern; deliver to Slack home
-   - read-only: notice, draft, report. Message only when something is
-     time-sensitive or needs a decision; otherwise deliver nothing. Track what
-     has already been flagged in the job's notepad (`hermes cron notepad`) so
-     it does not repeat itself.
-5. Run each job once (`hermes cron run <id>`) and show Jim the output.
-6. Add the assistant's name to hermes/SOUL.md once Jim picks one; commit;
-   Jim deploys.
+1. Slack DM round trip works — this session is running over it. Home channel is
+   the DM (`slack:D0CUCMDVCC9` in gateway state); `SLACK_HOME_CHANNEL` was not
+   needed in .env.
+2. Toolset checked. Gmail exposes exactly two tools: `FETCH_EMAILS` and
+   `FETCH_MESSAGE_BY_MESSAGE_ID`. No send, reply, forward, draft or label
+   tools — the connector is read-only, so "drafts waiting for review" cannot be
+   built and SOUL.md no longer promises drafts (see below). Calendar test-called
+   on all three calendars: "Jim" (`jimrollenhagen@gmail.com`), "Jim Personal"
+   (`primary`), "Family" (`f0m88qotiif1m8gp2cedh3n1hk@group.calendar.google.com`)
+   — all return events. Todoist `FIND_TASKS` filter `(today | overdue)` works.
+   Two googlecalendar accounts are connected (`googlecalendar_omina-riches`,
+   `googlecalendar_pizzle-fulmar`); `primary` resolves to Jim Personal, which
+   is the one that matters.
+3. Morning brief created — job `8805e65813b6`, `0 4 * * *` in
+   America/Detroit, delivers to the Slack DM with `attach_to_session` on so Jim
+   can reply to it in thread. Content: the three calendars, Todoist
+   today+overdue, last 24h of mail that needs Jim. No drafts section (read-only
+   Gmail).
+4. Background check created — job `b65c2c5d6406`, `0 7,10,13,16,19 * * *`
+   America/Detroit, delivers to the Slack DM. Read-only. Repetition is handled
+   by `continuity: true` (each run sees its own previous output) rather than
+   `hermes cron notepad`. Replies exactly `[SILENT]` when nothing needs Jim,
+   which Hermes turns into no delivery at all.
+5. Both jobs fired once on 2026-12-20 for a live check; outputs were delivered
+   to the DM.
+6. `hermes/SOUL.md` edited: the Gmail rule now says the connector is read-only
+   and that reply text goes in the chat for Jim to send, and the background-check
+   rule no longer says "draft". Not yet deployed — Jim runs
+   `scripts/deploy.sh agent`.
 
 ## Open questions
 
-- The assistant's name.
+- The assistant's name. The Slack app is installed as **@klaus** — if that is
+  the name, say so and it goes into SOUL.md in the same deploy.
+- Gmail drafts: impossible with the current connector. Options are (a) accept
+  read-only and have reply text pasted in chat, or (b) set up the
+  `google-workspace` skill's own OAuth client for drafts only. Nothing changed.
 - Check interval: is every 3h, 07:00–19:00, right?
 - Tailscale on every host (Jim wants the whole lab on the tailnet). This is a
   separate plan: add `services.tailscale` to the shared guest module and hyper,
