@@ -28,6 +28,7 @@ Where the written-down things live:
     TODO.md            what is left, and the decisions that block it
     MIGRATION.md       moving Hermes from agent1 into the lab
     MIGRATION-arr.md   turning the arr VM on, step by step with a check after each one
+    MIGRATION-observability.md  standing up the ClickStack VM and the agents, same shape
 
 The `MIGRATION-*.md` files are the executable ones: preconditions as a checklist, one step
 per block, and an observable check after every step.
