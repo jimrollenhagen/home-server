@@ -6,6 +6,9 @@
     ./keys.nix
     ./agent-access.nix
     ./herdr.nix
+    # Host metrics + journald, shipped to the observability VM. Same module on
+    # the host (hosts/hyper/default.nix imports it directly).
+    ./otel-agent.nix
 
     # virtio_blk/virtio_pci/virtiofs/9p in the initrd. Without this the guest
     # kernel cannot see /dev/vda, so the root device never appears and boot drops

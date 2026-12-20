@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploy one machine from this flake.
 #
-#     scripts/deploy.sh <hyper|plex|edge|agent|arr> [switch|boot|test]
+#     scripts/deploy.sh <hyper|plex|edge|agent|arr|observability> [switch|boot|test]
 #
 # Run on hyper, from a checkout, as `jim`. Targets are addressed by FQDN, read
 # out of the configuration itself (`networking.fqdn`), so there is no second
@@ -14,14 +14,14 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <hyper|plex|edge|agent|arr> [switch|boot|test]" >&2
+  echo "usage: $0 <hyper|plex|edge|agent|arr|observability> [switch|boot|test]" >&2
 }
 
 host=${1:-}
 action=${2:-switch}
 
 case "$host" in
-  hyper | plex | edge | agent | arr) ;;
+  hyper | plex | edge | agent | arr | observability) ;;
   *) usage; exit 2 ;;
 esac
 

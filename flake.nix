@@ -51,6 +51,7 @@
         edge = mkGuest "edge" true;
         agent = mkGuest "agent" true;
         arr = mkGuest "arr" true;
+        observability = mkGuest "observability" true;
       };
 
       # Guest disk images, straight from the guest's own configuration
@@ -62,6 +63,7 @@
         edge-image = (mkGuest "edge" false).config.system.build.images.qemu;
         agent-image = (mkGuest "agent" false).config.system.build.images.qemu;
         arr-image = (mkGuest "arr" false).config.system.build.images.qemu;
+        observability-image = (mkGuest "observability" false).config.system.build.images.qemu;
       };
     };
 }

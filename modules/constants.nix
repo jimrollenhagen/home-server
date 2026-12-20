@@ -2,7 +2,7 @@
 #
 # VLAN plan (provision these on the UDM Pro; the plan's §6.1 has the table):
 #   10 mgmt   10.10.10.0/24   host .10
-#   20 apps   10.20.0.0/24    plex .20, agent .30, arr .40
+#   20 apps   10.20.0.0/24    plex .20, agent .30, arr .40, observability .50
 #   30 edge   10.30.0.0/24    caddy .10
 #   40 dev    10.40.0.0/24    (unused for now)
 #   50 iot    10.50.0.0/24    (unused for now)
@@ -24,11 +24,24 @@
     #   agent → agent.apps.rollenhagen.me
     #   arr   → arr.apps.rollenhagen.me
     #   edge  → edge.rollenhagen.me
+    #   observability → observability.apps.rollenhagen.me
     host = { address = "10.10.10.10"; prefix = 24; domain = "mgmt.rollenhagen.me"; };
     plex = { address = "10.20.0.20"; prefix = 24; domain = "apps.rollenhagen.me"; };
     agent = { address = "10.20.0.30"; prefix = 24; domain = "apps.rollenhagen.me"; };
     arr = { address = "10.20.0.40"; prefix = 24; domain = "apps.rollenhagen.me"; };
+    observability = { address = "10.20.0.50"; prefix = 24; domain = "apps.rollenhagen.me"; };
     edge = { address = "10.30.0.10"; prefix = 24; domain = "rollenhagen.me"; };
+
+    # ClickStack ingestion key (Team Settings -> API Keys on the observability UI).
+    # Every machine's otel-agent sends it as the `authorization` header; OTLP
+    # ingestion is refused without it. It can only write telemetry into a
+    # ClickHouse that is reachable from three subnets — it cannot read or
+    # administer anything — so it lives here with the other constants.
+    #
+    # This placeholder is deliberately invalid: until it is replaced, every agent
+    # gets 401s and the UI stays empty, which is the failure you want (loud)
+    # rather than a silent one.
+    otelIngestKey = "REPLACE-WITH-CLICKSTACK-INGESTION-KEY";
 
     # DNS name for the reverse proxy
     domain = "rollenhagen.me";

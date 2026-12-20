@@ -6,6 +6,9 @@
     ../../modules/keys.nix
     ../../modules/agent-access.nix
     ../../modules/herdr.nix
+    # The hypervisor reports its own host metrics and journal to the
+    # observability guest — same module every guest imports.
+    ../../modules/otel-agent.nix
     ./disko.nix
   ];
 
@@ -125,6 +128,8 @@
       ${pkgs.libvirt}/bin/virsh autostart agent
       ${pkgs.libvirt}/bin/virsh define ${./../arr/domain.xml}
       ${pkgs.libvirt}/bin/virsh autostart arr
+      ${pkgs.libvirt}/bin/virsh define ${./../observability/domain.xml}
+      ${pkgs.libvirt}/bin/virsh autostart observability
     '';
   };
 

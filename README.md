@@ -14,6 +14,7 @@ domain XML. Build plan and rationale: `PLAN.md`.
       edge/             Caddy VM (VLAN 30) + domain.xml
       agent/            Hermes + automation VM (VLAN 20) + domain.xml — personal assistant: PLAN-assistant.md
       arr/              *arr stack in docker (VLAN 20) + domain.xml — see PLAN-arr.md
+      observability/    ClickHouse + ClickStack (VLAN 20) + domain.xml — see PLAN-observability.md
 
 Everything is driven from `modules/constants.nix`. Change an address there and rebuild.
 
@@ -93,6 +94,7 @@ DNS, or DigitalOcean if you want them externally):
 | `plex.apps.rollenhagen.me` | 10.20.0.20 | `networking.domain = net.plex.domain` |
 | `agent.apps.rollenhagen.me` | 10.20.0.30 | `networking.domain = net.agent.domain` |
 | `arr.apps.rollenhagen.me` | 10.20.0.40 | `networking.domain = net.arr.domain` |
+| `observability.apps.rollenhagen.me` | 10.20.0.50 | `networking.domain = net.observability.domain` |
 | `edge.rollenhagen.me` | 10.30.0.10 | `networking.domain = net.edge.domain` |
 
 The NixOS side only gives each machine its own identity (`hostname -f`, the
@@ -105,6 +107,10 @@ Firewall rules to add (UniFi → Firewall):
 - `edge` (10.30.0.0/24) → `10.20.0.20` TCP 32400
 - mgmt → everything TCP 22 (for `nixos-rebuild --target-host`)
 - WAN → `10.20.0.40` TCP+UDP 51413, only if you want inbound torrent peers (see §6, Arr VM)
+- `10.10.10.10` (hyper) → `10.20.0.50` TCP 4317, 4318 — its own telemetry, which crosses
+  VLANs because the host has no `br20` address. Forget this rule and the hypervisor is the
+  one machine missing from the observability data, which looks like the agents being broken.
+- WAN → observability: **nothing**. The UI is LAN-only by design.
 - default: block inter-VLAN NEW connections you did not list
 
 ---
@@ -187,9 +193,12 @@ Guest disks do need to exist, and the parent dataset first (`zfs create -p` also
     sudo zfs create -V 32G -s -o volblocksize=16K ark/vm/edge-os
     sudo zfs create -V 64G -s -o volblocksize=16K ark/vm/arr-os
     sudo zfs create -V 16G -s -o volblocksize=8K  ark/vm/arr-config
+    sudo zfs create -V 32G -s -o volblocksize=16K ark/vm/observability-os
+    sudo zfs create -V 64G -s -o volblocksize=16K ark/vm/observability-data
 
     sudo mkfs.ext4 -L plex-config /dev/zvol/ark/vm/plex-config
     sudo mkfs.ext4 -L arr-config  /dev/zvol/ark/vm/arr-config
+    sudo mkfs.ext4 -L observability-data /dev/zvol/ark/vm/observability-data
 
 Do not `mkfs` the `-os` zvols — the guest image is written straight into those. The
 `plex-config` and `arr-config` volumes hold SQLite databases: a real block device in the

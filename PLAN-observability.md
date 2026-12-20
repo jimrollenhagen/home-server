@@ -1,7 +1,9 @@
 # PLAN — observability VM (ClickHouse + ClickStack) and host telemetry from every machine
 
-Status: decisions all settled (§11), configs not written yet. Written against the repo state
-at `c303560` (hyper + plex/edge/agent/arr).
+Status: **implemented** — configs written, all six machines evaluate, the domain XML validates,
+and the collector config passes `otelcol-contrib validate` plus a 25 s live run that produced
+and exported metric points. What is left needs the lab: the zvols, first boot, the ingestion
+key, the UDM rule (§10).
 
 ## 0. What this adds
 
@@ -38,9 +40,8 @@ Three things in the ask need correcting or narrowing before the design:
    not in the UI. Decided: **no Grafana for now**, evaluate ClickStack as-is first.
 
 Also, plainly: **memory is the binding constraint on this box, not CPU or disk.** hyper is
-32 GiB, and after `1a9bbaa` the guests hold 18 GiB (plex 8, arr 4, agent 4, edge 2), ARC is
-capped at 8, and the host plus qemu/virtiofsd/zram wants ~5. That is 31 of 31. This VM's
-3 GiB has to come from somewhere — §1.1.
+32 GiB; the guests held 18 GiB before this plan, ARC is capped at 8, and the host plus
+qemu/virtiofsd/zram wants ~5. This VM's 3 GiB has to come from somewhere — §1.1.
 
 ## 1. Decisions this plan needs
 
@@ -149,8 +150,6 @@ virtualisation.oci-containers.containers.clickstack = {
     "/srv/observability/clickhouse:/var/lib/clickhouse"
     "/srv/observability/clickhouse-logs:/var/log/clickhouse-server"
   ];
-  # must not start before the data zvol is mounted, and must not start as root-owned-dirs
-  unitConfig.RequiresMountsFor = [ "/srv/observability" ];
   environment = {
     # set only if the UI is proxied under a name (see 5.3)
     # HYPERDX_APP_URL = "http://observability.apps.rollenhagen.me";
@@ -158,7 +157,18 @@ virtualisation.oci-containers.containers.clickstack = {
 };
 ```
 
-`virtualisation.oci-containers` sets the restart policy itself; do not add
+`RequiresMountsFor` is **not** a container option — `virtualisation.oci-containers` exposes no
+`unitConfig`. It goes on the generated unit instead, which is set up separately:
+
+```nix
+systemd.services."docker-clickstack" = {
+  after = [ "observability-data-perms.service" ];
+  requires = [ "observability-data-perms.service" ];
+  unitConfig.RequiresMountsFor = [ "/srv/observability" ];
+};
+```
+
+`oci-containers` sets the restart policy itself; do not add
 `extraOptions = [ "--restart=..." ]` on top of it.
 
 Ports: `8080` UI, `4317/4318` OTLP gRPC/HTTP. `8123` (ClickHouse HTTP) is left unpublished;
@@ -307,76 +317,49 @@ Identity comes from the machine's own config — `config.networking.hostName` an
 `config.networking.fqdn` — so there is no per-host list to forget. That is the whole reason
 for a shared module rather than five near-identical ones.
 
-### 6.2 Config sketch
+### 6.2 The config, and what running it found
 
-```yaml
-receivers:
-  hostmetrics:
-    collection_interval: 60s
-    root_path: /
-    scrapers:
-      cpu: {}
-      load: {}
-      memory: {}
-      paging: {}
-      disk:
-        exclude:
-          devices: ["^loop[0-9]+$", "^zram[0-9]+$", "^dm-[0-9]+$"]
-      filesystem:
-        exclude_fs_types:
-          fs_types: [autofs, binfmt_misc, cgroup2, configfs, debugfs, devpts,
-                     devtmpfs, fusectl, hugetlbfs, mqueue, nsfs, overlay, proc,
-                     pstore, rpc_pipefs, securityfs, squashfs, sysfs, tracefs]
-          match_type: strict
-        exclude_mount_points:
-          mount_points: ["/nix/store", "/nix/store/.*", "/run/.*", "/var/lib/docker/.*"]
-          match_type: regexp
-      network:
-        exclude:
-          interfaces: ["^lo$", "^veth.*", "^br-[0-9a-f]+$", "^docker0$"]
-      processes: {}
-  journald:
-    directory: /var/log/journal
-    priority: info
-    start_at: end
+The config is `modules/otel-agent.nix` — one file, not duplicated here. It validates against
+the exact package the repo pins:
 
-processors:
-  memory_limiter:
-    check_interval: 1s
-    limit_mib: 96
-  batch:
-    timeout: 10s
-    send_batch_size: 2048
-  resource:
-    attributes:
-      - { key: host.name,  value: "<fqdn>",               action: upsert }
-      - { key: service.namespace, value: "homelab",        action: upsert }
-      - { key: deployment.environment, value: "prod",      action: upsert }
-
-exporters:
-  otlphttp/clickstack:
-    endpoint: http://10.20.0.50:4318
-    compression: gzip
-    headers:
-      authorization: "<ingest key>"
-    timeout: 10s
-    retry_on_failure: { enabled: true, initial_interval: 5s, max_elapsed_time: 300s }
-    sending_queue: { enabled: true, num_consumers: 4, queue_size: 5000 }
-
-service:
-  telemetry:
-    metrics: { address: 127.0.0.1:8888 }
-  pipelines:
-    metrics: { receivers: [hostmetrics], processors: [memory_limiter, resource, batch], exporters: [otlphttp/clickstack] }
-    logs:    { receivers: [journald],    processors: [memory_limiter, resource, batch], exporters: [otlphttp/clickstack] }
+```
+nix run --impure nixpkgs#opentelemetry-collector-contrib -- \
+  validate --config=/tmp/otel-rendered.yaml      # exit 0, silent
 ```
 
-Exclusions above are the ones that matter for cardinality: without them zram, loop devices,
-per-container veths and the nix store bind-mounts each add series that nobody will ever
-chart. `service.name` is set by the ClickStack schema from the pipeline, so leave it out of
-the resource processor or the UI will show `hostmetrics` as a resource and confuse the
-source detection.
+and it was smoke-tested by running the collector for 25 s with the real config: both pipelines
+came up (`Everything is ready`), journald started with
 
+```
+journalctl --utc --output=json --follow --lines=0 --priority info --directory /var/log/journal --all
+```
+
+and 99 metric points were produced and sent to `http://10.20.0.50:4318` (no route — the VM does
+not exist yet). That is the pipeline proven end to end without the lab.
+
+Four things a careful read would not have caught, all found by that validation:
+
+1. **`service.telemetry.metrics.address` no longer exists** in 0.155 — a hard config error
+   (`MetricsConfigV030 has invalid keys: address`). Self-telemetry is dropped; the machine's
+   own hostmetrics cover the agent anyway.
+2. **`hostmetrics` and `otlphttp` are deprecated aliases.** They still work but warn on every
+   start; the config uses `host_metrics` and `otlp_http`.
+3. **`exclude.devices` and `exclude.interfaces` require an explicit `match_type`.** Omit it and
+   the receiver fails to build (`unrecognized match_type: ''`) and the collector refuses to
+   start — the whole agent, not just the scraper.
+4. **`file_storage` needs `create_directory: true`**, or v0.155 refuses to start when the
+   directory is absent — which on first boot it is.
+
+One more, from reading nixpkgs rather than the collector: **the journald receiver reads
+`/var/log/journal`, and NixOS defaults journald to `storage = "auto"`**, which leaves that
+directory absent on a fresh guest and silently yields no logs. The shared module sets
+`services.journald.storage = mkDefault "persistent"` on every machine for that reason.
+
+Also load-bearing and easy to lose in a rewrite: the exclusions (zram, loop devices, veth
+pairs, docker's overlay mounts, the nix store) are what keep series counts sane, and
+`service.name` is deliberately *not* set in the resource processor — ClickStack's schema fills
+it, and setting it makes the UI treat `hostmetrics` as the resource and breaks source
+detection.
 ### 6.3 NixOS plumbing
 
 There is no NixOS module for the collector (no `services.opentelemetry-collector`), so it is
@@ -427,59 +410,46 @@ five-line difference, not a redesign.
 
 Note the key *is* world-readable in the nix store, so do not reuse it as anything else.
 
-### 6.5 The *arr containers' logs — in scope
+### 6.5 The *arr containers' logs — in scope, and free
 
-Today the four containers on `arr` use docker's default `json-file` driver, so their output
-goes to `/var/lib/docker/containers/<id>/<id>-json.log` and reaches no collector. That is the
-one set of logs most likely to explain a broken lab, so it is included.
+The containers on `arr` look like they log to `json-file` — docker's own default — and an
+earlier draft of this plan proposed switching them to the journald driver. **Checked, and the
+premise was wrong.** NixOS's `oci-containers` module defaults `log-driver` to `"journald"`
+(`nixos/modules/virtualisation/oci-containers.nix:140`), and the generated command confirms
+it:
 
-**Do not point a `filelog` receiver at those json files.** The better move is one option per
-container — switch the log driver to journald:
-
-```nix
-# hosts/arr/default.nix, inside each of the four containers
-log-driver = "journald";
+```
+docker run --name=sonarr --log-driver=journald -e PGID=1000 ... lscr.io/linuxserver/sonarr:...
 ```
 
-(`log-driver` is a real `virtualisation.oci-containers.containers.<name>` option — verified by
-evaluating the module's option tree, not assumed.) Why this and not `filelog`:
+So sonarr, radarr, transmission and overseerr have been writing to journald all along, tagged
+with `CONTAINER_NAME`, `CONTAINER_ID` and `IMAGE_NAME`. There is **no change to
+`hosts/arr/default.nix`** — pointing a `filelog` receiver at the json files would have been
+work in service of a false premise.
 
-- docker's journald driver stamps `CONTAINER_NAME`, `CONTAINER_ID` and `IMAGE_NAME` onto every
-  entry, so sonarr/radarr/transmission/overseerr are distinguishable **without** parsing a
-  path or maintaining an id→name table;
-- it reuses the journald receiver already going in for every other machine — no second
-  pipeline, no second config file, no `container` operator;
-- it stops the json files from growing on arr's 64 GiB root, which they currently do forever
-  until `docker` is told to rotate.
+What was actually missing is on the collector side, and it is two lines:
 
-Three sharp edges:
+```yaml
+receivers:
+  journald:
+    all: true            # export every journal field, not just the mapped ones
+processors:
+  attributes/containers:
+    actions:
+      - { key: container.name,  from_attribute: CONTAINER_NAME, action: upsert }
+      - { key: container.image, from_attribute: IMAGE_NAME,    action: upsert }
+```
 
-1. **Docker recreates the containers to change the driver**, and their existing json-file logs
-   are discarded in the process. Losing arr's historical container output is fine; losing it
-   *silently* is not, so land this as its own commit with a `docker logs` note in the message.
-2. **journald rate-limits.** Default `RateLimitBurst=10000` per 30 s is plenty here, but a
-   crash-looping container with a stack trace per iteration can be dropped — and it is
-   dropped with a "Suppressed N messages" line rather than an error. If that ever happens,
-   raise `services.journald.rateLimitBurst` on `arr` only, and remember that arr's journal
-   lives on its own 64 GiB root.
-3. **The journald receiver does not export docker's fields by default.** It needs the extra
-   attributes passed through and mapped, or every container log arrives as an unattributed
-   line:
-   ```yaml
-   receivers:
-     journald:
-       all: true            # export every journal field, not just the mapped ones
-   processors:
-     attributes/containers:
-       actions:
-         - { key: container.name,  from_attribute: CONTAINER_NAME, action: upsert }
-         - { key: container.image, from_attribute: IMAGE_NAME,    action: upsert }
-   ```
-   Verify with a search for `container.name: sonarr` in the UI, not by trusting the config.
+Without `all: true` the docker fields never leave the collector, and every container log
+arrives as an unattributed line — the failure looks like "arr logs aren't being collected"
+when in fact they are.
 
-Order of work: prove the metrics pipeline first (M6), then flip arr's log driver (M6b). A
-broken log driver on arr blinds you exactly when you are debugging arr, so it should not ride
-along with the first telemetry change.
+Verify with a search for `container.name: sonarr` in the UI, not by trusting the config.
+
+One residual risk worth knowing: journald rate-limits (`RateLimitBurst=10000` per 30 s is
+plenty here), and a crash-looping container with a stack trace per iteration can be dropped
+with a "Suppressed N messages" line rather than an error. If that ever happens, raise
+`services.journald.rateLimitBurst` on `arr` only.
 
 ## 7. How you find out this box is down
 
@@ -532,8 +502,8 @@ Until at least layer 1 exists, treat this VM as best-effort and say so when you 
 | `hosts/hyper/default.nix` | import `../../modules/otel-agent.nix` |
 | `hosts/observability/default.nix` | **new** — hostname, address, firewall, data mount, perms oneshot, the container, §3 |
 | `hosts/observability/domain.xml` | **new** — arr's XML with both disks, minus virtiofs and `<memoryBacking>`, UUID `3f6b1c74-9d2e-4a51-b0c7-8e1a5d2f9b64`, MAC `…:20:50`, 3 GiB, 2 vCPU |
-| `hosts/plex/domain.xml` | `<memory>`/`<currentMemory>` 8 → 6 GiB (§1.1) |
-| `hosts/arr/default.nix` | `log-driver = "journald"` on all four containers (§6.5) |
+| `hosts/plex/domain.xml`, `hosts/arr/domain.xml` | memory cut to 6 / 2 GiB — already landed in `c6f83a3` (§1.1) |
+| ~~`hosts/arr/default.nix`~~ | no change needed — it is already on the journald log driver (§6.5) |
 | `flake.nix` | `observability = mkGuest "observability" true;` + `observability-image` |
 | `hosts/hyper/default.nix` | a `virsh define`/`autostart` line for the new domain; update the ARC comment's RAM budget to the new guest total |
 | `scripts/create-observability-vm.sh` | **new** — `create-agent-vm.sh` with the names changed, plus creating and `mkfs`-ing the data zvol |
@@ -553,7 +523,7 @@ repo cannot see untracked files, and the error (`path ... does not exist`) looks
 | M4 | Two zvols, `mkfs` the data one, write the image, define, start | 20 m | `virsh list` shows it; `virsh console` login; `df -h /srv/observability` shows 64 G |
 | M5 | Container up, uid measured and pinned, account created, ingestion key in `constants.nix` | 30 m | UI reachable on `:8080`, ClickHouse answering, `/srv/observability` owned by the container's uid |
 | M6 | `otel-agent` on all six machines | 45 m | each machine's `system.cpu.utilization` appears with the right `host.name` |
-| M6b | arr's four containers onto the journald log driver | 15 m | search `container.name: sonarr` returns lines; `docker logs` still works |
+| M6b | confirm arr's container logs are attributed | 5 m | search `container.name: sonarr` returns lines (§6.5) |
 | M7 | UDM rules, retention, notifications | 30 m | §7 layer 1 firing into a phone |
 | M8 | One dashboard you actually care about (disk free per host, per-VM memory pressure) | 1 h | a chart that would have caught the `1a9bbaa` memory problem |
 
@@ -565,12 +535,14 @@ configured against nothing is untested.
 Every question this plan opened is now answered, and none of the answers changed the design
 beyond the sections noted:
 
-- **RAM:** from Plex, 8 → 6 GiB (§1.1). The box then sits exactly at 32 of 32; ARC 8 → 7 is
-  the one-line hedge if zram starts filling.
+- **RAM:** Plex 8 → 6 **and** arr 4 → 2 GiB, landed ahead of this work in `c6f83a3` (§1.1).
+  The box ends at 30 of 32 with 2 GiB of slack.
 - **Storage:** data on its own zvol, `ark/vm/observability-data`, 64 GiB (§1.2).
 - **Space:** `zfs list -o space ark` on hyper says 15.4 T available, 5.59 T used — 96 GiB of
   new zvols is a rounding error. No constraint.
-- **arr logs:** in scope, via the journald log driver rather than a filelog receiver (§6.5).
+- **arr logs:** nothing to change — those containers have been on the journald log driver all
+  along, because that is the NixOS default; the collector side just needed `all: true` and the
+  attribute mapping (§6.5).
 - **Retention:** 30 days logs and metrics (§1.3).
 - **Dashboards:** ClickStack/HyperDX only, no Grafana (§0).
 - **Firewall:** the client VLAN already reaches the apps VLAN, so the UI needs no new rule —
