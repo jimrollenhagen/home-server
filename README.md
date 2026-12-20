@@ -22,6 +22,7 @@ Where the written-down things live:
     PLAN.md            the host, storage, network and build-order design (M1-M8)
     PLAN-agent.md      the agent VM, lab-wide herdr, machine account for updates
     PLAN-arr.md        the *arr VM: why config is on a zvol and media is exported live
+    PLAN-observability.md  the ClickHouse/ClickStack VM and host telemetry from every machine
     PLAN-assistant.md  the personal-assistant setup and the dot hand-off
     TODO.md            what is left, and the decisions that block it
     MIGRATION.md       moving Hermes from agent1 into the lab
