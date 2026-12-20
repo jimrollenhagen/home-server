@@ -44,10 +44,18 @@ in
   #
   # noatime: ClickHouse re-reads its parts continuously and atime updates would
   # be pure write amplification on that volume.
+  # Deliberately NOT `nofail`: if this volume is missing, ClickHouse would happily
+  # write into the root filesystem behind the mount point and fill 32 GiB — so a
+  # missing volume must stop the boot, loudly.
+  #
+  # `x-systemd.device-timeout` is the compromise: without it the default device
+  # timeout is 90 s per boot attempt, which is what "A start job is running for
+  # …observability-data" spends its time doing. 20 s gets you to the emergency
+  # shell fast enough to be a diagnosis instead of a hang.
   fileSystems.${dataRoot} = {
     device = "/dev/disk/by-label/observability-data";
     fsType = "ext4";
-    options = [ "noatime" ];
+    options = [ "noatime" "x-systemd.device-timeout=20s" ];
   };
 
   # ---------------------------------------------------------------------------
