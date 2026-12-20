@@ -47,31 +47,38 @@ capped at 8, and the host plus qemu/virtiofsd/zram wants ~5. That is 31 of 31. T
 
 Each of these changes the design; nothing else here is worth arguing about first.
 
-### 1.1 Where the 3 GiB comes from — decided: plex 8 → 6 GiB
+### 1.1 Where the 3 GiB comes from — decided: plex 8 → 6 and arr 4 → 2 GiB
 
-`hosts/plex/domain.xml` `<memory>` and `<currentMemory>` go to 6, `hosts/hyper/default.nix`'s
-ARC comment is updated to match the new budget.
+`hosts/plex/domain.xml` `<memory>` and `<currentMemory>` go to 6, `hosts/arr/domain.xml`'s go
+to 2, and `hosts/hyper/default.nix`'s ARC comment is updated to match the new budget.
 
 | | was | now |
 |---|---|---|
 | plex | 8 | **6** |
-| arr | 4 | 4 |
+| arr | 4 | **2** |
 | agent | 4 | 4 |
 | edge | 2 | 2 |
 | observability | — | **3** |
-| guests total | 18 | 19 |
+| guests total | 18 | 17 |
 | ARC cap | 8 | 8 |
 | host + qemu/virtiofsd/zram | ~5 | ~5 |
-| **out of 32** | 31 | **32** |
+| **out of 32** | 31 | **30** |
 
-State it plainly: this is a net +1 GiB, so the box now sits exactly at the cap with no
-slack, where before it had one. That is what `1a9bbaa` was about, and it is worth watching
-rather than asserting: after the first full day, `free -g` showing zram filling and a rising
-`pgmajfault`/PSI `memory full` average is the signal to drop ARC to 7 (one line, one
-rebuild). The alternative to that watcher is the overcommit this lab already paid for once.
+State it plainly: taking the 3 GiB from both guests rather than from Plex alone nets −1 GiB
+against the pre-observability box, so the lab ends up with 2 GiB of slack where it previously
+had one. That slack is the point — it is what absorbs zram filling, a qemu/virtiofsd spike or
+a rebuild without the kernel starting to swap guest pages out. `1a9bbaa` was the box learning
+that lesson once.
 
-The cost taken here is Plex transcodes: 6 GiB is comfortable for one or two concurrent
-transcodes and tight for three. If that bites, Plex goes back to 7 and observability to 2.
+Two costs taken, both small and both reversible: Plex transcodes (6 GiB is comfortable for
+one or two concurrent streams, tight for three, and Jim runs at most two) and `arr` (2 GiB
+for the four small services and docker's overhead — `PLAN-arr.md` §1.4 already named it as
+the guest to shrink, since it idles 23 hours a day and peaks at a transmission recheck). If
+either bites, raise the guest and drop the ARC to 7 in the same rebuild.
+
+Still worth watching rather than asserting: after the first full day, `free -g` showing zram
+filling and a rising `pgmajfault`/PSI `memory full` average means the 2 GiB slack was not
+enough. The alternative to that watcher is the overcommit this lab already paid for once.
 
 ### 1.2 Storage — decided: a dedicated data zvol
 

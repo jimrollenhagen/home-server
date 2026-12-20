@@ -75,7 +75,8 @@ leaves a rollback.
 Idle for 23 hours a day; the peak is a transmission recheck. 4 GiB is enough for four small
 services and docker's overhead. If the host turns out to be 16 GiB (8 plex + 8 agent + 2
 edge + 4 arr = 22 GiB already promised), this is the guest to cut to 2 GiB, and `agent` is
-the other candidate.
+the other candidate. **Done:** it went to 2 GiB when the observability VM needed the RAM —
+`PLAN-observability.md` §1.1.
 
 ### 1.5 `arr` on its own guest, not added to `plex`
 

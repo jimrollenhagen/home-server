@@ -93,7 +93,8 @@ review — §8.
 ### 1.4 Confirmations
 
 - **RAM:** 32 GiB on hyper — confirmed. plex 8, edge 2, agent 8 puts fixed allocations at
-  ~20 GiB. Comfortable.
+  ~20 GiB. Comfortable. (Superseded: the guest runs at 4 GiB, and `PLAN-observability.md`
+  §1.1 rebalanced the box to plex 6, arr 2, agent 4, edge 2 + 3 for observability.)
 - **Running Hermes as `agent` on the agent VM** (rather than as `jim`) — one identity
   everywhere, and `jim` stays the human key. `config.yaml` has no `/home/jim` paths in it,
   so the move is a copy, not a rewrite. This plan assumes it.
@@ -104,8 +105,8 @@ review — §8.
 | host  | FQDN                          | VLAN | address      | RAM  | disk        |
 |-------|-------------------------------|------|--------------|------|-------------|
 | hyper | hyper.mgmt.rollenhagen.me     | 10   | 10.10.10.10  | —    | ext4 + ark  |
-| agent | agent.apps.rollenhagen.me     | 20   | 10.20.0.30   | 8 GiB| 64 G zvol   |
-| plex  | plex.apps.rollenhagen.me      | 20   | 10.20.0.20   | 8 GiB| 64 G zvol   |
+| agent | agent.apps.rollenhagen.me     | 20   | 10.20.0.30   | 4 GiB| 64 G zvol   |
+| plex  | plex.apps.rollenhagen.me      | 20   | 10.20.0.20   | 6 GiB| 64 G zvol   |
 | edge  | edge.rollenhagen.me           | 30   | 10.30.0.10   | 2 GiB| 32 G zvol   |
 
 `agent` is BIOS/GRUB like the other guests, 4 vCPU, no virtiofs, serial console on

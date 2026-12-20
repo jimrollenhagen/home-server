@@ -172,10 +172,11 @@
   # Cap the ARC. Uncapped, ZFS on Linux defaults to half of RAM (~16 GiB here)
   # and sat at ~12 GiB while the guests were given 22 GiB of a 31 GiB box —
   # the host ran with zram swap full and a load average near 20. Budget:
-  # guests 18 GiB (plex 8, agent 4, arr 4, edge 2) + ARC 8 GiB + ~5 GiB for
-  # the host, qemu/virtiofsd overhead and zram. Resize this whenever a guest's
-  # <memory> changes. The ARC shrinks under pressure, but not fast enough to
-  # stop the kernel swapping guest memory out first.
+  # guests 14 GiB (plex 6, arr 2, agent 4, edge 2) + 3 GiB reserved for the
+  # observability guest + ARC 8 GiB + ~5 GiB for the host, qemu/virtiofsd
+  # overhead and zram = 30 of 32, leaving 2 GiB slack. Resize this whenever a
+  # guest's <memory> changes. The ARC shrinks under pressure, but not fast
+  # enough to stop the kernel swapping guest memory out first.
   boot.extraModprobeConfig = ''
     options zfs zfs_arc_max=${toString (8 * 1024 * 1024 * 1024)}
   '';
