@@ -448,6 +448,32 @@ on the host (the oneshot redefines it), then `virsh shutdown <name> && virsh sta
 If you would rather author it in virt-manager, export with `virsh dumpxml --inactive`
 or you will capture runtime state.
 
+### Pinned uids: the one-time swap on arr and agent
+
+`jim` is 1000 and `agent` is 1001 everywhere (modules/guest.nix,
+modules/agent-access.nix, hosts/hyper). arr and agent were built before that and
+allocated them the other way round. NixOS never renumbers an existing user (activation
+prints `warning: not applying UID change` and keeps the old one), so swap them by hand,
+once per guest. Everything either account owns is under /home (checked with
+`find / -xdev`); the media and /srv/config are already 1000 = jim and must NOT be chowned.
+
+On arr, as jim (`ssh jim@10.20.0.40`). The containers run as numeric 1000 and are
+unaffected:
+
+    sudo sed -i -e 's/^agent:x:1000:/agent:x:1001:/' -e 's/^jim:x:1001:/jim:x:1000:/' /etc/passwd
+    sudo sed -i -e 's/"agent":1000/"agent":1001/' -e 's/"jim":1001/"jim":1000/' /var/lib/nixos/uid-map
+    sudo chown -R jim:users /home/jim && sudo chown -R agent:users /home/agent
+    sudo reboot          # clears the old-uid sessions, /run/user/* and user managers
+
+On agent, the same three commands, but first stop everything running as agent
+(Hermes included) so nothing writes files under the old uid mid-swap:
+
+    sudo systemctl stop hermes-agent && sudo loginctl terminate-user agent
+
+then the sed/sed/chown, then reboot (or the shutdown/start that a domain.xml change
+needs anyway). Afterwards deploy as usual; `id jim` should print 1000 and the
+activation should no longer warn about a UID change.
+
 Every domain XML carries an explicit `<uuid>`. That is what makes `virsh define`
 idempotent: without one, libvirt invents a fresh UUID on each define and refuses the
 second one with `domain 'plex' already exists with uuid …`. Keep the UUID stable when you

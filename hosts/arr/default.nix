@@ -17,7 +17,8 @@
 let
   # linuxserver.io images: the app process runs as the PUID/PGID given here,
   # which on this guest is `jim` — the same 1000:1000 the old host used, so the
-  # files already under /srv/config keep their owner.
+  # files already under /srv/config keep their owner. (Only true once uids are
+  # pinned — modules/guest.nix; before that, 1000 was `agent` on this guest.)
   puid = "1000";
   pgid = "1000";
 

@@ -38,6 +38,13 @@
 
   users.users.jim = {
     isNormalUser = true;
+    # Pinned, with `agent` pinned to 1001 in modules/agent-access.nix. Left to
+    # allocation, the uid depends on which account is created first, and on
+    # arr and agent `agent` got 1000 — so the files on `ark` owned by 1000
+    # (jim on hyper) showed up as agent's in the guest. NixOS will NOT renumber
+    # an existing user ("warning: not applying UID change"); a guest built
+    # before this needs the manual swap in README.md.
+    uid = 1000;
     extraGroups = [ "wheel" ];
     initialPassword = "changeme";
   };

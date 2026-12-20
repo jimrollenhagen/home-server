@@ -2,8 +2,10 @@
   <name>agent</name>
   <uuid>ce8e9f76-9eb9-42b1-a018-c02a2d8c1091</uuid>
   <description>Hermes + automation — VLAN 20 (apps), 10.20.0.30</description>
-  <memory unit='GiB'>8</memory>
-  <currentMemory unit='GiB'>8</currentMemory>
+  <!-- 4 GiB, down from 8: in use it sat at ~1.3 GiB with the rest as page
+       cache, and 8 overcommitted hyper (see the ARC note in hosts/hyper). -->
+  <memory unit='GiB'>4</memory>
+  <currentMemory unit='GiB'>4</currentMemory>
   <vcpu placement='static'>4</vcpu>
 
   <os>

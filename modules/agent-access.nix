@@ -34,6 +34,8 @@ in
 
   users.users.agent = {
     isNormalUser = true;
+    # Pinned next to jim = 1000 (modules/guest.nix, hosts/hyper).
+    uid = 1001;
     description = "automation";
     # The robot's own key (nothing, until it is generated on the agent VM) plus
     # the human keys, so a broken ssh-agent on the VM is not a lockout.
