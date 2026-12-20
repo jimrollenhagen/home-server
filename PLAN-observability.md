@@ -1,8 +1,7 @@
 # PLAN — observability VM (ClickHouse + ClickStack) and host telemetry from every machine
 
-Status: reviewed once. §1.1 (RAM from Plex, 8 → 6 GiB) and §1.2 (data on its own zvol) are
-settled; nothing has been written yet. Written against the repo state at `c303560`
-(hyper + plex/edge/agent/arr).
+Status: decisions all settled (§11), configs not written yet. Written against the repo state
+at `c303560` (hyper + plex/edge/agent/arr).
 
 ## 0. What this adds
 
@@ -36,7 +35,7 @@ Three things in the ask need correcting or narrowing before the design:
    there is no Node Exporter-style prebuilt dashboard to import. That is an acceptable
    trade for one box holding both signals — Grafana over the same ClickHouse is the escape
    hatch, and it is cheap to take later because the collector config lives on the agents,
-   not in the UI.
+   not in the UI. Decided: **no Grafana for now**, evaluate ClickStack as-is first.
 
 Also, plainly: **memory is the binding constraint on this box, not CPU or disk.** hyper is
 32 GiB, and after `1a9bbaa` the guests hold 18 GiB (plex 8, arr 4, agent 4, edge 2), ARC is
@@ -101,9 +100,10 @@ The honest caveat: the telemetry in there is derived data. Persisting it across 
 convenience — you keep your dashboards and your last 30 days — not protection. Nothing in
 this VM needs a backup, and it should not creep onto the disk-backup decision in `TODO.md`.
 
-### 1.3 Retention
+### 1.3 Retention — decided: 30 days for logs and metrics
 
-Recommended: **30 days for logs, 30 days for metrics, 7 days for traces (we send none).**
+**30 days for logs, 30 days for metrics**, no traces (we send none). Revisit after a month of
+real volume.
 ClickStack writes the TTL onto its tables when you set data retention per source; verify
 with `SHOW CREATE TABLE` rather than trusting the UI, and re-check after every image bump —
 a TTL that silently disappears is how a 64 GiB zvol fills up.
@@ -268,13 +268,15 @@ ignored**. That mistake has already bitten this repo once (`acbed40`).
 
 ### 5.2 UDM rules
 
-- `apps` (10.20.0.0/24) → `10.20.0.50` TCP 4317, 4318 — the guests, direct over `br20`
-- `10.10.10.10` (hyper) → `10.20.0.50` TCP 4317, 4318 — **routed via the UDM**, see below
-- client VLAN (laptop) → `10.20.0.50` TCP 8080 — the UI
-- mgmt → `10.20.0.50` TCP 22 — `scripts/deploy.sh` runs on hyper and needs this
-- default deny for everything else, and **no WAN rule at all**
+Two rules are genuinely new; the UI needs nothing, because the client VLAN can already reach
+the apps VLAN (confirmed — so the browser path to `:8080` exists today):
 
-The second line is the one that catches people: hyper holds an address only on `vlan10`, not
+- `10.10.10.10` (hyper) → `10.20.0.50` TCP 4317, 4318 — **routed via the UDM**, see below
+- `10.10.10.10` (hyper) → `10.20.0.50` TCP 22 — `scripts/deploy.sh` runs on hyper
+- the guests on `br20` need nothing: same L2 segment, no router in the path
+- **no WAN rule at all**
+
+The hyper → 4317/4318 rule is the one that catches people: hyper holds an address only on `vlan10`, not
 on `br20`, so its telemetry crosses VLAN boundaries through the router. If inter-VLAN is
 default-deny (README §1 says it is), the host's own metrics silently vanish while every
 guest's arrive — the most confusing possible partial failure. Add the rule, then verify with
@@ -425,6 +427,60 @@ five-line difference, not a redesign.
 
 Note the key *is* world-readable in the nix store, so do not reuse it as anything else.
 
+### 6.5 The *arr containers' logs — in scope
+
+Today the four containers on `arr` use docker's default `json-file` driver, so their output
+goes to `/var/lib/docker/containers/<id>/<id>-json.log` and reaches no collector. That is the
+one set of logs most likely to explain a broken lab, so it is included.
+
+**Do not point a `filelog` receiver at those json files.** The better move is one option per
+container — switch the log driver to journald:
+
+```nix
+# hosts/arr/default.nix, inside each of the four containers
+log-driver = "journald";
+```
+
+(`log-driver` is a real `virtualisation.oci-containers.containers.<name>` option — verified by
+evaluating the module's option tree, not assumed.) Why this and not `filelog`:
+
+- docker's journald driver stamps `CONTAINER_NAME`, `CONTAINER_ID` and `IMAGE_NAME` onto every
+  entry, so sonarr/radarr/transmission/overseerr are distinguishable **without** parsing a
+  path or maintaining an id→name table;
+- it reuses the journald receiver already going in for every other machine — no second
+  pipeline, no second config file, no `container` operator;
+- it stops the json files from growing on arr's 64 GiB root, which they currently do forever
+  until `docker` is told to rotate.
+
+Three sharp edges:
+
+1. **Docker recreates the containers to change the driver**, and their existing json-file logs
+   are discarded in the process. Losing arr's historical container output is fine; losing it
+   *silently* is not, so land this as its own commit with a `docker logs` note in the message.
+2. **journald rate-limits.** Default `RateLimitBurst=10000` per 30 s is plenty here, but a
+   crash-looping container with a stack trace per iteration can be dropped — and it is
+   dropped with a "Suppressed N messages" line rather than an error. If that ever happens,
+   raise `services.journald.rateLimitBurst` on `arr` only, and remember that arr's journal
+   lives on its own 64 GiB root.
+3. **The journald receiver does not export docker's fields by default.** It needs the extra
+   attributes passed through and mapped, or every container log arrives as an unattributed
+   line:
+   ```yaml
+   receivers:
+     journald:
+       all: true            # export every journal field, not just the mapped ones
+   processors:
+     attributes/containers:
+       actions:
+         - { key: container.name,  from_attribute: CONTAINER_NAME, action: upsert }
+         - { key: container.image, from_attribute: IMAGE_NAME,    action: upsert }
+   ```
+   Verify with a search for `container.name: sonarr` in the UI, not by trusting the config.
+
+Order of work: prove the metrics pipeline first (M6), then flip arr's log driver (M6b). A
+broken log driver on arr blinds you exactly when you are debugging arr, so it should not ride
+along with the first telemetry change.
+
 ## 7. How you find out this box is down
 
 This is the single most important section and the easiest to skip: **the machine that
@@ -477,6 +533,7 @@ Until at least layer 1 exists, treat this VM as best-effort and say so when you 
 | `hosts/observability/default.nix` | **new** — hostname, address, firewall, data mount, perms oneshot, the container, §3 |
 | `hosts/observability/domain.xml` | **new** — arr's XML with both disks, minus virtiofs and `<memoryBacking>`, UUID `3f6b1c74-9d2e-4a51-b0c7-8e1a5d2f9b64`, MAC `…:20:50`, 3 GiB, 2 vCPU |
 | `hosts/plex/domain.xml` | `<memory>`/`<currentMemory>` 8 → 6 GiB (§1.1) |
+| `hosts/arr/default.nix` | `log-driver = "journald"` on all four containers (§6.5) |
 | `flake.nix` | `observability = mkGuest "observability" true;` + `observability-image` |
 | `hosts/hyper/default.nix` | a `virsh define`/`autostart` line for the new domain; update the ARC comment's RAM budget to the new guest total |
 | `scripts/create-observability-vm.sh` | **new** — `create-agent-vm.sh` with the names changed, plus creating and `mkfs`-ing the data zvol |
@@ -496,6 +553,7 @@ repo cannot see untracked files, and the error (`path ... does not exist`) looks
 | M4 | Two zvols, `mkfs` the data one, write the image, define, start | 20 m | `virsh list` shows it; `virsh console` login; `df -h /srv/observability` shows 64 G |
 | M5 | Container up, uid measured and pinned, account created, ingestion key in `constants.nix` | 30 m | UI reachable on `:8080`, ClickHouse answering, `/srv/observability` owned by the container's uid |
 | M6 | `otel-agent` on all six machines | 45 m | each machine's `system.cpu.utilization` appears with the right `host.name` |
+| M6b | arr's four containers onto the journald log driver | 15 m | search `container.name: sonarr` returns lines; `docker logs` still works |
 | M7 | UDM rules, retention, notifications | 30 m | §7 layer 1 firing into a phone |
 | M8 | One dashboard you actually care about (disk free per host, per-VM memory pressure) | 1 h | a chart that would have caught the `1a9bbaa` memory problem |
 
@@ -504,18 +562,19 @@ configured against nothing is untested.
 
 ## 11. Assumptions to confirm
 
-1. **Free space on `ark`** — 96 GiB of new zvols (32 os + 64 data) plus room for snapshots.
-   Ask for `zfs list -o space ark` before M4; do not assume.
-2. **The client VLAN** the laptop sits on, for the UI rule in §5.2 — it is not in
-   `modules/constants.nix` today.
-3. **Whether docker container logs from `arr` matter.** They are `json-file` on arr, not
-   journald, so they reach nothing under this plan. Ingesting them means a second filelog
-   receiver on arr only; one more pipeline, worth doing if *arr breakage is a thing you want
-   in the same search box.
-4. **Retention windows** (§1.3) — 30 days is a guess at "enough history to answer a
-   question", not a measurement.
-5. **Hybrid option:** do you want Grafana over this same ClickHouse instead of HyperDX
-   dashboards? Cheap to add later (one more container, same database), not free to add now.
+Every question this plan opened is now answered, and none of the answers changed the design
+beyond the sections noted:
 
-Settled in review: RAM comes from Plex (8 → 6), and the data lives on its own zvol so it
-survives a rebuild. Everything in §2–§8 follows from those two.
+- **RAM:** from Plex, 8 → 6 GiB (§1.1). The box then sits exactly at 32 of 32; ARC 8 → 7 is
+  the one-line hedge if zram starts filling.
+- **Storage:** data on its own zvol, `ark/vm/observability-data`, 64 GiB (§1.2).
+- **Space:** `zfs list -o space ark` on hyper says 15.4 T available, 5.59 T used — 96 GiB of
+  new zvols is a rounding error. No constraint.
+- **arr logs:** in scope, via the journald log driver rather than a filelog receiver (§6.5).
+- **Retention:** 30 days logs and metrics (§1.3).
+- **Dashboards:** ClickStack/HyperDX only, no Grafana (§0).
+- **Firewall:** the client VLAN already reaches the apps VLAN, so the UI needs no new rule —
+  only hyper → observability for 4318 and 22 (§5.2).
+
+The one assumption still standing, stated so it can be overridden: **the ingestion key goes
+into `modules/constants.nix`** (§6.4). Say otherwise and it moves to an `EnvironmentFile`.
