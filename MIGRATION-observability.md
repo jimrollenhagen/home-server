@@ -43,7 +43,8 @@ Check:
     sudo scripts/create-observability-vm.sh
 
 That creates `ark/vm/observability-os` (32 G, sparse), `ark/vm/observability-data` (64 G,
-sparse), formats the data volume ext4 label `observability-data`, builds
+sparse), formats the data volume with the ext4 label **`obs-data`** (16-byte limit — see the
+note below), builds
 `.#observability-image`, converts the qcow2 straight into the os zvol, and starts the domain.
 It refuses to touch a data zvol that already has a filesystem, so a re-run is safe.
 
@@ -67,7 +68,14 @@ Inside (leave the console with `Ctrl-]`):
     systemctl status docker-clickstack
 
 If `/srv/observability` is missing, the label is wrong: `blkid /dev/vdb` should say
-`LABEL="observability-data"`.
+`LABEL="obs-data"`.
+
+**The 16-byte label trap.** ext4 labels are capped at 16 bytes and `mkfs.ext4` truncates
+silently past that — an 18-character `observability-data` becomes `observability-da`, the
+guest's `by-label` mount never resolves, and the boot sits on "A start job is running for
+/dev/disk/by-label/…" until it times out. The fix is `e2label /dev/zvol/ark/vm/observability-data
+obs-data`, no reformat needed. `plex-config` (11) and `arr-config` (10) are under the limit;
+only this one was not.
 
 ---
 

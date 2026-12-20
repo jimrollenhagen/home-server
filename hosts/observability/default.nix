@@ -40,7 +40,12 @@ in
   # ---------------------------------------------------------------------------
   # A real block device, not virtiofs: ClickHouse writes and merges constantly
   # and SQLite-over-FUSE (HyperDX's Mongo) is worse. Formatted once on the host:
-  #   mkfs.ext4 -L observability-data /dev/zvol/ark/vm/observability-data
+  #   mkfs.ext4 -L obs-data /dev/zvol/ark/vm/observability-data
+  #
+  # The LABEL is `obs-data`, not `observability-data`: ext4 labels are capped at
+  # 16 bytes and mkfs silently truncates past that, so an 18-character label
+  # produces a filesystem called `observability-da` and a mount that never
+  # resolves. The zvol keeps the long name; only the label is short.
   #
   # noatime: ClickHouse re-reads its parts continuously and atime updates would
   # be pure write amplification on that volume.
@@ -53,7 +58,7 @@ in
   # …observability-data" spends its time doing. 20 s gets you to the emergency
   # shell fast enough to be a diagnosis instead of a hang.
   fileSystems.${dataRoot} = {
-    device = "/dev/disk/by-label/observability-data";
+    device = "/dev/disk/by-label/obs-data";
     fsType = "ext4";
     options = [ "noatime" "x-systemd.device-timeout=20s" ];
   };

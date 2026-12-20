@@ -202,15 +202,21 @@ more than ~30 days" or "the UI and the database need to restart independently".
 
 ```nix
 fileSystems."/srv/observability" = {
-  device = "/dev/disk/by-label/observability-data";
+  device = "/dev/disk/by-label/obs-data";
   fsType = "ext4";
   options = [ "noatime" ];
 };
 ```
 
-Formatted once on the host with `mkfs.ext4 -L observability-data /dev/zvol/ark/vm/observability-data`,
+Formatted once on the host with `mkfs.ext4 -L obs-data /dev/zvol/ark/vm/observability-data`,
 the same way `arr-config` is. `noatime` because ClickHouse reads its parts constantly and
 atime updates on that volume are pure write amplification.
+
+The label is 8 characters because **ext4 caps labels at 16 bytes and `mkfs.ext4` truncates
+silently past that**: an 18-character `observability-data` becomes `observability-da`, the
+`by-label` mount never resolves, and the guest hangs on a device job at boot. The zvol keeps
+the long name; only the filesystem label is short. `plex-config` and `arr-config` are already
+under the limit, which is why this only bit here.
 
 ### 3.4 Ownership, then the ingestion key
 

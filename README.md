@@ -199,7 +199,7 @@ Guest disks do need to exist, and the parent dataset first (`zfs create -p` also
 
     sudo mkfs.ext4 -L plex-config /dev/zvol/ark/vm/plex-config
     sudo mkfs.ext4 -L arr-config  /dev/zvol/ark/vm/arr-config
-    sudo mkfs.ext4 -L observability-data /dev/zvol/ark/vm/observability-data
+    sudo mkfs.ext4 -L obs-data   /dev/zvol/ark/vm/observability-data   # label ≤16 chars: ext4 truncates silently
 
 Do not `mkfs` the `-os` zvols — the guest image is written straight into those. The
 `plex-config` and `arr-config` volumes hold SQLite databases: a real block device in the

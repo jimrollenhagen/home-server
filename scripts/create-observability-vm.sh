@@ -33,11 +33,21 @@ if ! zfs list "$data" >/dev/null 2>&1; then
   zfs create -V "$datasize" -s -o volblocksize=16K "$data"
 fi
 
+# The label is 8 characters on purpose: ext4 caps labels at 16 bytes and mkfs
+# truncates silently beyond that, so `observability-data` comes out as
+# `observability-da` and the guest's by-label mount never resolves.
+label=obs-data
+
 if ! blkid "/dev/zvol/$data" >/dev/null 2>&1; then
-  echo "formatting $data (ext4, label observability-data)"
-  mkfs.ext4 -L observability-data "/dev/zvol/$data"
+  echo "formatting $data (ext4, label $label)"
+  mkfs.ext4 -L "$label" "/dev/zvol/$data"
 else
   echo "$data already holds a filesystem; leaving it alone"
+  current=$(blkid -s LABEL -o value "/dev/zvol/$data" || true)
+  if [ "$current" != "$label" ]; then
+    echo "  ...but its label is '$current', not '$label' — the guest will not find it." >&2
+    echo "  fix it with: e2label /dev/zvol/$data $label" >&2
+  fi
 fi
 
 if [ "${FORCE:-0}" != 1 ] && blkid "/dev/zvol/$zvol" >/dev/null 2>&1; then
