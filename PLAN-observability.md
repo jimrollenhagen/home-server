@@ -1,7 +1,8 @@
 # PLAN — observability VM (ClickHouse + ClickStack) and host telemetry from every machine
 
-Status: proposal, nothing written. No config exists yet; this file is the review artifact.
-Owner: jim. Written against the repo state at `c303560` (hyper + plex/edge/agent/arr).
+Status: reviewed once. §1.1 (RAM from Plex, 8 → 6 GiB) and §1.2 (data on its own zvol) are
+settled; nothing has been written yet. Written against the repo state at `c303560`
+(hyper + plex/edge/agent/arr).
 
 ## 0. What this adds
 
@@ -46,28 +47,52 @@ capped at 8, and the host plus qemu/virtiofsd/zram wants ~5. That is 31 of 31. T
 
 Each of these changes the design; nothing else here is worth arguing about first.
 
-### 1.1 Where the 3 GiB comes from
+### 1.1 Where the 3 GiB comes from — decided: plex 8 → 6 GiB
 
-| option | what changes | cost |
+`hosts/plex/domain.xml` `<memory>` and `<currentMemory>` go to 6, `hosts/hyper/default.nix`'s
+ARC comment is updated to match the new budget.
+
+| | was | now |
 |---|---|---|
-| **ARC 8 → 5 GiB** (recommended) | one line in `hosts/hyper/default.nix`, `zfs_arc_max` | media streaming is sequential; ARC's value collapses after the first pass. Reversible in one rebuild, and `arcstats` tells you if you were wrong |
-| plex 8 → 6 GiB | `hosts/plex/domain.xml` | Plex transcodes get tighter; a 2 GiB cut is real if two streams transcode at once |
-| observability at 2 GiB | nothing | ClickHouse + UI + Mongo in 2 GiB works with TTLs and one query at a time, but the first large time-range query will be unpleasant |
-| leave it at 8 GiB ARC and overcommit | nothing | the guests swap to zram under pressure and the whole lab gets slow — this was the exact failure `1a9bbaa` fixed |
+| plex | 8 | **6** |
+| arr | 4 | 4 |
+| agent | 4 | 4 |
+| edge | 2 | 2 |
+| observability | — | **3** |
+| guests total | 18 | 19 |
+| ARC cap | 8 | 8 |
+| host + qemu/virtiofsd/zram | ~5 | ~5 |
+| **out of 32** | 31 | **32** |
 
-My read: ARC 5 GiB, observability 3 GiB, and re-check `free -g` and the ARC hit rate a week
-later. If media scrubs get slower, put ARC back and take it from Plex instead.
+State it plainly: this is a net +1 GiB, so the box now sits exactly at the cap with no
+slack, where before it had one. That is what `1a9bbaa` was about, and it is worth watching
+rather than asserting: after the first full day, `free -g` showing zram filling and a rising
+`pgmajfault`/PSI `memory full` average is the signal to drop ARC to 7 (one line, one
+rebuild). The alternative to that watcher is the overcommit this lab already paid for once.
 
-### 1.2 Storage: one os zvol, or add a data zvol
+The cost taken here is Plex transcodes: 6 GiB is comfortable for one or two concurrent
+transcodes and tight for three. If that bites, Plex goes back to 7 and observability to 2.
 
-| option | shape | trade-off |
-|---|---|---|
-| **64 GiB os zvol, data in docker named volumes** (recommended) | one zvol, `ark/vm/observability-os` | fewest steps and no uid-mismatch trap on bind mounts. All telemetry dies with the guest — which is fine, it is derived data |
-| os zvol + `observability-data` zvol, bind-mounted | two zvols, `/srv/observability/{clickhouse,mongo}` | rebuilding the guest keeps history; but the images run as non-root uids and you have to `chown` the mount to whatever uid the container actually uses — a step that fails at 2 a.m. |
+### 1.2 Storage — decided: a dedicated data zvol
 
-Deliberate deviation from the `arr` pattern (config on a zvol): arr's zvol holds SQLite
-databases that cannot be recreated; this holds logs and metrics that can. Recovering from a
-ClickHouse disaster here is `virsh vol-wipe` + re-run the create script.
+```
+ark/vm/observability-os      32 G   ext4 root, written from the qcow2 image
+ark/vm/observability-data    64 G   ext4, mounted in the guest at /srv/observability
+```
+
+`/srv/observability/clickhouse` and `/srv/observability/mongo` are bind-mounted into the
+container, so a guest rebuild re-images the root and leaves history in place.
+
+This is the `arr` pattern and it buys the same thing: the OS becomes disposable. It costs one
+extra step that the docker-volume version did not have — **bind mounts do not inherit the
+image's ownership**, and `docker run` will not fix it for you. The images run their processes
+as non-root uids, so a root-owned, `0755` directory produces a ClickHouse that starts and then
+dies on `Cannot create directory` (or a Mongo that exits immediately). Do not guess the uid:
+start it once, read it, then pin it (§3.3).
+
+The honest caveat: the telemetry in there is derived data. Persisting it across a rebuild is
+convenience — you keep your dashboards and your last 30 days — not protection. Nothing in
+this VM needs a backup, and it should not creep onto the disk-backup decision in `TODO.md`.
 
 ### 1.3 Retention
 
@@ -92,16 +117,17 @@ machines. `https://` later is one Caddy vhost plus a wildcard cert — §5.3.
 | VLAN / address | 20 apps / `10.20.0.50` | next free address after arr `.40` |
 | MAC | `52:54:00:00:20:50` | same scheme as the others |
 | RAM / vCPU | 3 GiB / 2 | ClickHouse will use all the RAM it is given; the VM boundary is the cap |
-| disk | `ark/vm/observability-os`, 64 GiB | ext4 root, growPartition like every guest |
+| disks | `ark/vm/observability-os` 32 GiB + `ark/vm/observability-data` 64 GiB | os holds the nix store and docker layers; data (`/dev/vdb`) holds `/srv/observability` |
 | bridge | `br20` | east-west with plex/agent/arr; hyper reaches it via the UDM |
 | virtiofs | none | no media involved |
 
-Domain XML is `hosts/arr/domain.xml` minus the second disk and the `<filesystem>` device,
-plus a fresh UUID. It does **not** need `<memoryBacking>` (that is only for virtiofs).
+Domain XML is `hosts/arr/domain.xml`: same two-disk shape (`vda` os, `vdb` data), minus the
+virtiofs `<filesystem>` device and its `<memoryBacking>` block, plus a fresh UUID.
 
-Beware one thing when copying arr's XML: `<on_poweroff>destroy</on_poweroff>` is fine, but
-delete the virtiofs `<filesystem>` block *and* its memoryBacking together — leaving
-`memfd`/`shared` behind works, leaving the filesystem without it does not.
+Beware one thing when copying arr's XML: delete the virtiofs `<filesystem>` block *and* the
+`<memoryBacking>` with it. `memfd`/`shared` is harmless on its own, but a filesystem device
+without it is the standard "domain refuses to start" failure — and this VM has no filesystem
+device, so neither belongs.
 
 ## 3. ClickHouse + ClickStack layout
 
@@ -112,10 +138,12 @@ virtualisation.oci-containers.containers.clickstack = {
   image = "clickhouse/clickstack-all-in-one:2.49.0";  # pinned, as of writing
   ports = [ "8080:8080" "4317:4317" "4318:4318" ];
   volumes = [
-    "clickstack-db:/data/db"                       # Mongo: users, dashboards, alerts
-    "clickstack-ch:/var/lib/clickhouse"
-    "clickstack-ch-logs:/var/log/clickhouse-server"
+    "/srv/observability/mongo:/data/db"                       # users, dashboards, alerts
+    "/srv/observability/clickhouse:/var/lib/clickhouse"
+    "/srv/observability/clickhouse-logs:/var/log/clickhouse-server"
   ];
+  # must not start before the data zvol is mounted, and must not start as root-owned-dirs
+  unitConfig.RequiresMountsFor = [ "/srv/observability" ];
   environment = {
     # set only if the UI is proxied under a name (see 5.3)
     # HYPERDX_APP_URL = "http://observability.apps.rollenhagen.me";
@@ -134,6 +162,12 @@ Sizing note: ClickHouse defaults `max_server_memory_usage` to ~90% of what it se
 a 3 GiB VM means ~2.7 GiB. That is exactly what we want and it is why this belongs in a VM
 rather than on the host.
 
+`RequiresMountsFor` is not decoration. Without it the container can start before `/srv/observability`
+is up, ClickHouse writes into the **root filesystem** at that path, and you find out when the
+32 GiB root fills and the guest wedges. `/srv/observability` is a plain device mount, not an
+automount, so `RequiresMountsFor` forces it at boot — unlike arr's `/media`, which is an
+automount and deliberately is not forced.
+
 ### 3.2 What the split would look like, if we ever need it
 
 Four containers (`clickhouse/clickhouse-server`, `clickhouse/clickstack-local` for the
@@ -145,12 +179,50 @@ ordering (`depends_on` equivalent) the NixOS module does not give you, and a net
 oneshot like `arr-network`. **Not now.** The trigger to switch is either "we need to keep
 more than ~30 days" or "the UI and the database need to restart independently".
 
-### 3.3 First boot, and the ingestion key
+### 3.3 The data mount (guest side)
 
-1. `virsh console observability`, log in, `passwd`, confirm `hostname -f` and `ip -br addr`.
-2. Open `http://10.20.0.50:8080`, create the admin account (this lives in Mongo — it
-   survives image bumps, and it is the only state here that is not in git).
-3. **Team Settings → API Keys → copy the ingestion key.** Nothing can write to the stack
+```nix
+fileSystems."/srv/observability" = {
+  device = "/dev/disk/by-label/observability-data";
+  fsType = "ext4";
+  options = [ "noatime" ];
+};
+```
+
+Formatted once on the host with `mkfs.ext4 -L observability-data /dev/zvol/ark/vm/observability-data`,
+the same way `arr-config` is. `noatime` because ClickHouse reads its parts constantly and
+atime updates on that volume are pure write amplification.
+
+### 3.4 Ownership, then the ingestion key
+
+Bind mounts do not inherit ownership from the image, so this comes before the UI will work:
+
+0. Start the container once and read what it actually wants:
+   ```
+   docker exec clickstack stat -c '%u:%g %n' /var/lib/clickhouse /data/db
+   docker logs clickstack | grep -iE 'permission|denied|cannot' | head
+   ```
+1. Pin that uid/gid with a oneshot, so it is declarative and re-applies after a rebuild:
+   ```nix
+   systemd.services.observability-data-perms = {
+     wantedBy = [ "multi-user.target" ];
+     before = [ "docker-clickstack.service" ];
+     unitConfig.RequiresMountsFor = [ "/srv/observability" ];
+     serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+     script = ''
+       chown -R 101:101 /srv/observability/clickhouse /srv/observability/clickhouse-logs
+       chown -R 999:999 /srv/observability/mongo
+     '';
+   };
+   ```
+   **Those numbers are placeholders.** Replace them with what step 0 printed — the ClickHouse
+   image's uid is 101 in some builds and different in others, and Mongo's is 999 or 998
+   depending on the base image. A guessed uid here looks exactly like a broken container.
+2. `virsh console observability`, log in, `passwd`, confirm `hostname -f` and `ip -br addr`.
+3. Open `http://10.20.0.50:8080`, create the admin account (this lives in Mongo on the data
+   zvol — it survives image bumps and guest rebuilds, and it is the only state here that is
+   not in git).
+4. **Team Settings → API Keys → copy the ingestion key.** Nothing can write to the stack
    without it. Commit it into `modules/constants.nix` as `otelIngestKey` (see §6.4 for why
    that is acceptable).
 
@@ -162,8 +234,8 @@ browser step — verify at build time rather than assuming.
 Rough arithmetic for six machines at 60 s samples: ~150 metric points per machine per
 interval ≈ 1.3 M points/day, and journald text at maybe 20–80 MB/day/machine on a quiet
 lab. After ClickHouse's columnar compression plus 30-day TTL that is **a few GB**, call it
-3–5 GB, against a 64 GiB zvol that also holds the nix store (~14 GB today) and the container
-images (~1 GB). Comfortable.
+3–5 GB, against a dedicated 64 GiB data zvol. The 32 GiB root carries the nix store (~14 GB
+today), the container image (~1 GB) and nothing that grows. Comfortable in both.
 
 What actually fills it, in order of likelihood:
 
@@ -375,8 +447,15 @@ Until at least layer 1 exists, treat this VM as best-effort and say so when you 
   ClickHouse migrations are forward-only; the snapshot is the undo, and it works here
   because this VM mounts no virtiofs (that limitation is on libvirt *domain* snapshots, not
   on `zfs snapshot` of the zvol — arr is the one that cannot take a whole-VM snapshot).
-- **Rebuild** = `scripts/create-observability-vm.sh` with `FORCE=1`, then re-create the
-  account and key. Twenty minutes, and the reason §1.2 accepts losing history.
+- **Rebuild** = `scripts/create-observability-vm.sh` with `FORCE=1` — it re-images `vda`
+  only and refuses to touch a `vdb` that already holds a filesystem, exactly like the arr
+  script. History, the admin account and the ingestion key survive; that is the whole point
+  of §1.2.
+- **Recover ClickHouse** without losing the UI: `virsh destroy observability`, then mount
+  the data zvol on the host and move `clickhouse/` aside; the container recreates its
+  databases on next start while `mongo/` keeps your dashboards. Restoring one without the
+  other is the trick worth knowing, and it is only possible because the two live in separate
+  directories on the same volume.
 - **Retention/TTL verification** after every bump: `SHOW CREATE TABLE otel_logs` and
   `SELECT sum(bytes_on_disk) FROM system.parts` (§1.3).
 
@@ -388,14 +467,14 @@ Until at least layer 1 exists, treat this VM as best-effort and say so when you 
 | `modules/otel-agent.nix` | **new** — the collector unit + config, §6 |
 | `modules/guest.nix` | import `./otel-agent.nix` |
 | `hosts/hyper/default.nix` | import `../../modules/otel-agent.nix` |
-| `hosts/observability/default.nix` | **new** — hostname, address, firewall, the container, §3 |
-| `hosts/observability/domain.xml` | **new** — arr's XML minus disk 2 and virtiofs, UUID `3f6b1c74-9d2e-4a51-b0c7-8e1a5d2f9b64`, MAC `…:20:50`, 3 GiB, 2 vCPU |
+| `hosts/observability/default.nix` | **new** — hostname, address, firewall, data mount, perms oneshot, the container, §3 |
+| `hosts/observability/domain.xml` | **new** — arr's XML with both disks, minus virtiofs and `<memoryBacking>`, UUID `3f6b1c74-9d2e-4a51-b0c7-8e1a5d2f9b64`, MAC `…:20:50`, 3 GiB, 2 vCPU |
+| `hosts/plex/domain.xml` | `<memory>`/`<currentMemory>` 8 → 6 GiB (§1.1) |
 | `flake.nix` | `observability = mkGuest "observability" true;` + `observability-image` |
-| `hosts/hyper/default.nix` | a `virsh define`/`autostart` line for the new domain |
-| `scripts/create-observability-vm.sh` | **new** — `create-agent-vm.sh` with the names changed |
+| `hosts/hyper/default.nix` | a `virsh define`/`autostart` line for the new domain; update the ARC comment's RAM budget to the new guest total |
+| `scripts/create-observability-vm.sh` | **new** — `create-agent-vm.sh` with the names changed, plus creating and `mkfs`-ing the data zvol |
 | `scripts/deploy.sh` | add `observability` to both `case` lists |
 | `README.md` | index this plan; add the row to the DNS table and the UDM rule list |
-| `hosts/hyper/default.nix` | ARC 8 → 5 GiB if §1.1 goes that way |
 
 `git add` the two new `hosts/observability/*` files before evaluating — a flake in a git
 repo cannot see untracked files, and the error (`path ... does not exist`) looks like a typo.
@@ -404,11 +483,11 @@ repo cannot see untracked files, and the error (`path ... does not exist`) looks
 
 | # | step | ~time | check |
 |---|---|---|---|
-| M1 | Decisions in §1 | — | this file's §1 is filled in |
-| M2 | Constants, domain XML, guest config, flake wiring, ARC trim | 1 h | `nix eval .#nixosConfigurations.observability.config.system.build.toplevel.drvPath` and the same for `hyper` |
+| M1 | Decisions in §1 | — | §1.1 and §1.2 are settled |
+| M2 | Constants, domain XML, guest config, data mount, flake wiring, plex 6 GiB | 1 h | `nix eval .#nixosConfigurations.observability.config.system.build.toplevel.drvPath`, and the same for `hyper` and `plex` |
 | M3 | `nix build .#observability-image` | 20 m | image builds (a toplevel eval does not prove the image builder or growPartition) |
-| M4 | Create the zvol, write the image, define, start | 15 m | `virsh list` shows it; `virsh console` login |
-| M5 | Container up, account created, ingestion key in `constants.nix` | 20 m | UI reachable on `:8080`, ClickHouse answering |
+| M4 | Two zvols, `mkfs` the data one, write the image, define, start | 20 m | `virsh list` shows it; `virsh console` login; `df -h /srv/observability` shows 64 G |
+| M5 | Container up, uid measured and pinned, account created, ingestion key in `constants.nix` | 30 m | UI reachable on `:8080`, ClickHouse answering, `/srv/observability` owned by the container's uid |
 | M6 | `otel-agent` on all six machines | 45 m | each machine's `system.cpu.utilization` appears with the right `host.name` |
 | M7 | UDM rules, retention, notifications | 30 m | §7 layer 1 firing into a phone |
 | M8 | One dashboard you actually care about (disk free per host, per-VM memory pressure) | 1 h | a chart that would have caught the `1a9bbaa` memory problem |
@@ -418,16 +497,18 @@ configured against nothing is untested.
 
 ## 11. Assumptions to confirm
 
-1. **Free space on `ark`** — 64 GiB plus snapshot room. Ask for `zfs list -o space ark`
-   before M4; do not assume.
-2. **hyper's RAM** is 32 GiB as `PLAN-agent.md` §1.4 records. If it grew, §1.1 changes.
-3. **The client VLAN** the laptop sits on, for the UI rule in §5.2 — it is not in
+1. **Free space on `ark`** — 96 GiB of new zvols (32 os + 64 data) plus room for snapshots.
+   Ask for `zfs list -o space ark` before M4; do not assume.
+2. **The client VLAN** the laptop sits on, for the UI rule in §5.2 — it is not in
    `modules/constants.nix` today.
-4. **Whether docker container logs from `arr` matter.** They are `json-file` on arr, not
+3. **Whether docker container logs from `arr` matter.** They are `json-file` on arr, not
    journald, so they reach nothing under this plan. Ingesting them means a second filelog
    receiver on arr only; one more pipeline, worth doing if *arr breakage is a thing you want
    in the same search box.
-5. **Retention windows** (§1.3) — 30 days is a guess at "enough history to answer a
+4. **Retention windows** (§1.3) — 30 days is a guess at "enough history to answer a
    question", not a measurement.
-6. **Hybrid option:** do you want Grafana over this same ClickHouse instead of HyperDX
+5. **Hybrid option:** do you want Grafana over this same ClickHouse instead of HyperDX
    dashboards? Cheap to add later (one more container, same database), not free to add now.
+
+Settled in review: RAM comes from Plex (8 → 6), and the data lives on its own zvol so it
+survives a rebuild. Everything in §2–§8 follows from those two.
