@@ -1,9 +1,11 @@
 # PLAN — observability VM (ClickHouse + ClickStack) and host telemetry from every machine
 
-Status: **implemented** — configs written, all six machines evaluate, the domain XML validates,
-and the collector config passes `otelcol-contrib validate` plus a 25 s live run that produced
-and exported metric points. What is left needs the lab: the zvols, first boot, the ingestion
-key, the UDM rule (§10).
+Status: **implemented** — configs written; all six machines evaluate with no warnings; the
+domain XML passes `virt-xml-validate`; `.#observability-image` builds to a 3.5 GB qcow2 whose
+`/etc/fstab` carries both the root and `observability-data` mounts; and the collector config
+passes `otelcol-contrib validate` plus a 25 s live run that produced and exported metric
+points. What is left needs the lab, and is written out in `MIGRATION-observability.md`: the
+zvols, first boot, the ingestion key, the UDM rule.
 
 ## 0. What this adds
 
