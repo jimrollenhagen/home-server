@@ -32,10 +32,26 @@ in
 {
   imports = [ ./constants.nix ];
 
+  # The agent gets a private group, not the shared `users` group.
+  #
+  # Hermes' CLI refuses to use a gateway whose control socket sits in a home
+  # that another user can write to, and it counts group-write as another user
+  # unless the group is the owner's own private one. The gateway's NixOS module
+  # chmods the state dir 2770 on every activation, so the mode is not ours to
+  # lower — the group has to be private instead. Left on `users` (every human
+  # in the lab), the gateway starts fine at boot but every cron run fails with
+  # `unsafe_control_permissions`, and the hand-fix is reverted by the next
+  # deploy.
+  users.groups.agent = {
+    # Same number as the user, the usual private-group convention.
+    gid = 1001;
+  };
+
   users.users.agent = {
     isNormalUser = true;
     # Pinned next to jim = 1000 (modules/guest.nix, hosts/hyper).
     uid = 1001;
+    group = "agent";
     description = "automation";
     # The robot's own key (nothing, until it is generated on the agent VM) plus
     # the human keys, so a broken ssh-agent on the VM is not a lockout.

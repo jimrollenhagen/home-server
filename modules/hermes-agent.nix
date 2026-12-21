@@ -15,7 +15,12 @@
     # the rest of the lab, so the service runs as it instead of a second
     # `hermes` user that would own nothing.
     user = "agent";
-    group = "users";
+    # The agent's own group (modules/agent-access.nix), not `users`. The module
+    # makes the state dir 2770 setgid, and Hermes refuses a group-writable home
+    # when the group is shared — so a shared group here means a gateway that
+    # comes up but answers no CLI, and cron jobs that fail with
+    # unsafe_control_permissions after every deploy.
+    group = "agent";
     createUser = false;
 
     # The module sets HOME to stateDir for the service, not to the user's passwd
