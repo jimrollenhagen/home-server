@@ -136,9 +136,10 @@ are instructions in SOUL.md), no Activity dashboard, no phone calls.
   activation, so it holds only until the next deploy. Deploying the private
   group is the real fix.
 - Email scope, Jim's rule: only the inbox. Mailing lists (openstack-discuss and
-  the rest) are filtered out of the inbox and never worth reporting. Both job
-  prompts now query `in:inbox` and skip `List-Id`, list addresses and no-reply
-  senders.
+  the rest) are filtered out of the inbox themselves, so the query is
+  `in:inbox` and nothing else — no `List-Id` or no-reply exclusions, since list
+  and automated mail can still carry something he needs. Both job prompts now
+  query `in:inbox`.
 - The check repeated the "Sloan no school / Milestones closed" item on three
   consecutive runs (10:07, 16:00, 19:00 on the 20th). `continuity` alone was not
   enough. The prompt now states a hard no-repeat rule and says to answer
