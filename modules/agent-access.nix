@@ -42,6 +42,10 @@ in
   # in the lab), the gateway starts fine at boot but every cron run fails with
   # `unsafe_control_permissions`, and the hand-fix is reverted by the next
   # deploy.
+  #
+  # Membership is part of "private": do not add jim (or anything else) to this
+  # group to share files — gr_mem must stay empty or the same check fires again,
+  # and modules/hermes-agent.nix asserts that the service runs as agent:agent.
   users.groups.agent = {
     # Same number as the user, the usual private-group convention.
     gid = 1001;
