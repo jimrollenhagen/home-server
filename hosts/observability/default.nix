@@ -92,6 +92,26 @@ in
         "${dataRoot}/clickhouse:/var/lib/clickhouse"
         "${dataRoot}/clickhouse-logs:/var/log/clickhouse-server"
       ];
+
+      environment = {
+        # Without these two, logging in redirects the browser to localhost:8080:
+        # HYPERDX_APP_URL defaults to `http://localhost` and FRONTEND_URL is
+        # derived from it as HYPERDX_APP_URL:HYPERDX_APP_PORT, so the app has no
+        # idea you opened it at 10.20.0.50. APP_URL is the origin WITHOUT the
+        # port and without a trailing slash; FRONTEND_URL is the full public URL
+        # and is what redirects and generated links use.
+        #
+        # When this moves behind Caddy on a name (§5.3 of the plan), both of
+        # these become `https://observability.rollenhagen.me` — the hostname, not
+        # the IP, and FRONTEND_URL without the :8080.
+        HYPERDX_APP_URL = "http://${obs.address}";
+        FRONTEND_URL = "http://${obs.address}:8080";
+
+        # Sessions are signed with this. Without it the app generates a per-start
+        # secret, so every container restart logs everyone out — which looks like
+        # "my session keeps expiring" rather than a missing setting.
+        EXPRESS_SESSION_SECRET = "263ad1c6949d3975681d9e0cedf6e1e18fdf5c5be76c6e99f197424123cf1098";
+      };
     };
   };
 
