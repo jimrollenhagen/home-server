@@ -107,9 +107,23 @@ this VM needs a backup, and it should not creep onto the disk-backup decision in
 
 **30 days for logs, 30 days for metrics**, no traces (we send none). Revisit after a month of
 real volume.
-ClickStack writes the TTL onto its tables when you set data retention per source; verify
-with `SHOW CREATE TABLE` rather than trusting the UI, and re-check after every image bump —
-a TTL that silently disappears is how a 64 GiB zvol fills up.
+
+This turns out to be **the default**: ClickStack's collector writes tables with
+`HYPERDX_OTEL_EXPORTER_TABLES_TTL=720h` (30 days) unless told otherwise, so the decision is
+"leave it alone" rather than "configure something". There is no retention setting in the UI —
+an earlier draft of this plan claimed there was, which is wrong. TTL lives at the table level:
+
+- **verify** `SHOW CREATE TABLE default.otel_logs` and look for
+  `TTL TimestampTime + toIntervalDay(30)`;
+- **change it for new tables** with `HYPERDX_OTEL_EXPORTER_TABLES_TTL` (or the per-signal
+  `…_LOGS_TTL` / `…_METRICS_TTL`), set on the container — but that only affects tables the
+  collector *creates*;
+- **change it for existing tables** either with DDL (`ALTER TABLE … MODIFY TTL …`, the
+  documented approach) or by setting `HYPERDX_OTEL_EXPORTER_RECONCILE_TABLE_TTL=true` so
+  migrations apply the configured TTL to tables that already exist. A shorter TTL there will
+  delete data, so it is not something to flip blindly.
+
+Re-check after every image bump: a TTL that silently disappears is how the data zvol fills up.
 
 ### 1.4 Access
 

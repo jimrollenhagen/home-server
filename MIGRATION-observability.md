@@ -141,14 +141,23 @@ routes through the router.
 
 ## 8. Retention
 
-Set 30 days on the logs and metrics sources, then confirm the database agrees rather than
-trusting the UI:
+Nothing to set: 30 days is ClickStack's built-in default (`HYPERDX_OTEL_EXPORTER_TABLES_TTL`
+defaults to `720h`), and there is **no retention control in the UI** — TTL is per-table. Just
+confirm it is really there:
 
+    docker exec -it clickstack clickhouse-client --query "SHOW CREATE TABLE default.otel_logs" | grep -o "TTL[^,]*"
     docker exec -it clickstack clickhouse-client --query \
-      "select table, partition, sum(bytes_on_disk) from system.parts where active group by table, partition order by table"
+      "select table, sum(bytes_on_disk) from system.parts where active group by table order by table"
 
-and `SHOW CREATE TABLE otel_logs` to see the TTL clause. Re-check after every image bump: a
-TTL that silently disappears is how the data zvol fills up.
+To change it later, use the documented DDL route — the TTL column differs per table, so copy
+it out of `SHOW CREATE TABLE` rather than guessing:
+
+    ALTER TABLE default.otel_logs MODIFY TTL TimestampTime + toIntervalDay(30);
+
+Setting `HYPERDX_OTEL_EXPORTER_TABLES_TTL` on the container only affects tables the collector
+creates from scratch; existing tables need `HYPERDX_OTEL_EXPORTER_RECONCILE_TABLE_TTL=true` or
+the DDL above. Re-check after every image bump: a TTL that silently disappears is how the data
+zvol fills up.
 
 ---
 
