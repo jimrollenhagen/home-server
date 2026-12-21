@@ -70,6 +70,13 @@ forward on first start and cannot go back. Bringing the data up on the versions 
 it, then bumping as a separate commit after it is confirmed working, is the only order that
 leaves a rollback.
 
+**Done:** the migration ran on those pins, so the bump followed as its own commit — sonarr
+`version-4.0.20.3014`, radarr `version-7.0.3.10918`, transmission `4.1.5`, overseerr pinned
+to `1.35.0` (the frozen project's last release, which `:latest` already resolved to). Every
+tag's manifest `created` matches its repo's `latest`, so none of them is a develop build.
+The snapshot-before-deploy rule outlives the migration: any later bump needs
+`zfs snapshot ark/vm/arr-config@<label>` first, because the schema only moves forward.
+
 ### 1.4 4 GiB / 2 vCPU, and it is the box to shrink
 
 Idle for 23 hours a day; the peak is a transmission recheck. 4 GiB is enough for four small
