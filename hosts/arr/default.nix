@@ -73,10 +73,14 @@ in
   # Containers
   # ---------------------------------------------------------------------------
   #
-  # Versions are pinned to what the old stack was running, not to :latest. A
-  # newer *arr image migrates its SQLite schema forward with no way back, so
-  # the migration and the version bump stay two separate steps: get the
-  # existing data working here first, then bump deliberately.
+  # Every image is pinned to an explicit release tag, never :latest. A newer
+  # *arr image migrates its SQLite schema forward with no way back, so the
+  # migration and the version bump stay two separate steps: the guest came up
+  # on the versions that wrote the data (PLAN-arr.md §1.3), and these are the
+  # upstream stable releases as of 2026-12-21 (each tag's manifest `created`
+  # matches its repo's `latest` — verified against ghcr.io / Docker Hub).
+  # Bumping any of them again is one-way for the databases: snapshot the
+  # arr-config zvol first, then deploy.
   #
   # Time zones are also left as they were: overseerr had TZ set, the other
   # three inherited UTC from the old host. Changing one shifts date-based
@@ -86,7 +90,7 @@ in
 
     containers = {
       transmission = {
-        image = "lscr.io/linuxserver/transmission:4.0.5";
+        image = "lscr.io/linuxserver/transmission:4.1.5";
         environment = { PUID = puid; PGID = pgid; };
         networks = [ network ];
         volumes = [
@@ -101,7 +105,7 @@ in
       };
 
       sonarr = {
-        image = "lscr.io/linuxserver/sonarr:version-4.0.2.1183";
+        image = "lscr.io/linuxserver/sonarr:version-4.0.20.3014";
         environment = { PUID = puid; PGID = pgid; };
         networks = [ network ];
         volumes = [
@@ -112,7 +116,7 @@ in
       };
 
       radarr = {
-        image = "lscr.io/linuxserver/radarr:version-5.3.6.8612";
+        image = "lscr.io/linuxserver/radarr:version-7.0.3.10918";
         environment = { PUID = puid; PGID = pgid; };
         networks = [ network ];
         volumes = [
@@ -125,7 +129,7 @@ in
       };
 
       overseerr = {
-        image = "sctx/overseerr:latest";
+        image = "sctx/overseerr:1.35.0";
         environment = {
           LOG_LEVEL = "info";
           TZ = "America/Detroit";
