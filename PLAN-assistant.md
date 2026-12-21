@@ -122,6 +122,29 @@ are instructions in SOUL.md), no Activity dashboard, no phone calls.
    rule no longer says "draft". Not yet deployed — Jim runs
    `scripts/deploy.sh agent`.
 
+## 2026-12-21: first day of real schedules
+
+- The 04:00 brief ran fine and its output was saved, but delivery failed:
+  `GatewayUnavailableError: unsafe_control_permissions (/home/agent/.hermes has
+  mode 2770, writable by another user)`. The fix is already in the repo —
+  commit `3675321` (private `agent` group) and `fb63eb9` (an assertion so a
+  regression fails the deploy, not the 4am cron) — but the running generation
+  still shows `Group=users` on `hermes-agent.service`, so those commits are not
+  deployed. Jim ran the brief by hand at 06:51 and it delivered.
+- Interim: `/home/agent/.hermes` is `700` right now, so deliveries work again.
+  That is hand-set and the module chmods the state dir `2770` on every
+  activation, so it holds only until the next deploy. Deploying the private
+  group is the real fix.
+- Email scope, Jim's rule: only the inbox. Mailing lists (openstack-discuss and
+  the rest) are filtered out of the inbox and never worth reporting. Both job
+  prompts now query `in:inbox` and skip `List-Id`, list addresses and no-reply
+  senders.
+- The check repeated the "Sloan no school / Milestones closed" item on three
+  consecutive runs (10:07, 16:00, 19:00 on the 20th). `continuity` alone was not
+  enough. The prompt now states a hard no-repeat rule and says to answer
+  `[SILENT]` when everything found has already been reported; the 07:00 run on
+  the 21st was correctly silent.
+
 ## Open questions
 
 - The assistant's name. The Slack app is installed as **@klaus** — if that is
