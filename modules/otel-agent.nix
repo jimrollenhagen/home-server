@@ -23,10 +23,25 @@ let
         collection_interval: 60s
         root_path: /
         scrapers:
-          cpu: {}
+          # The `*.utilization` metrics are DISABLED by default in the
+          # hostmetrics scrapers — `system.cpu.time` and `system.memory.usage`
+          # ship, `system.cpu.utilization` does not, so a chart of it looks
+          # empty while the pipeline is working perfectly. Verified by running
+          # the collector and diffing the exported metric names. Enabling a
+          # metric here adds it; it does not disable the scraper's defaults.
+          cpu:
+            metrics:
+              system.cpu.utilization:
+                enabled: true
           load: {}
-          memory: {}
-          paging: {}
+          memory:
+            metrics:
+              system.memory.utilization:
+                enabled: true
+          paging:
+            metrics:
+              system.paging.utilization:
+                enabled: true
           disk:
             # match_type is not optional: leave it out and the scraper fails to
             # build on an empty match type, and the collector refuses to start —
@@ -35,6 +50,9 @@ let
               match_type: regexp
               devices: ["^loop[0-9]+$", "^zram[0-9]+$", "^dm-[0-9]+$"]
           filesystem:
+            metrics:
+              system.filesystem.utilization:
+                enabled: true
             exclude_fs_types:
               fs_types: [autofs, binfmt_misc, cgroup2, configfs, debugfs, devpts,
                          devtmpfs, fusectl, hugetlbfs, mqueue, nsfs, overlay, proc,

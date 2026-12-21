@@ -371,6 +371,13 @@ Four things a careful read would not have caught, all found by that validation:
    start — the whole agent, not just the scraper.
 4. **`file_storage` needs `create_directory: true`**, or v0.155 refuses to start when the
    directory is absent — which on first boot it is.
+5. **Every `*.utilization` metric is opt-in and off by default.** `system.cpu.time` and
+   `system.memory.usage` arrive with a bare scraper; `system.cpu.utilization`,
+   `system.memory.utilization`, `system.filesystem.utilization` and
+   `system.paging.utilization` do not, so a chart of them is empty while the pipeline is
+   perfectly healthy. Each has to be enabled under `scrapers.<x>.metrics`, which *adds* to the
+   scraper's defaults rather than replacing them. Found by running the collector and diffing
+   the exported metric names against the ones this plan promised.
 
 One more, from reading nixpkgs rather than the collector: **the journald receiver reads
 `/var/log/journal`, and NixOS defaults journald to `storage = "auto"`**, which leaves that
