@@ -2499,14 +2499,20 @@ webapp:
 # nix-managed and the CLI refuses to write to it.
 #
 # The binary comes from packages/betterwright, so it is on the system PATH and
-# pinned by the flake. One thing it does NOT get from the flake: its browser
-# backend lives in ~/.betterwright/config.json and points at nixpkgs `chromium`
-# (the managed BetterChromium is a generic linux-x64 ELF NixOS cannot exec —
-# no fingerprint patches, but the guard proxy still applies). That is set once
-# per machine with:
-#   betterwright configure --browser /run/current-system/sw/bin/chromium
+# pinned by the flake.
+#
+# The browser is selected here too, not by `betterwright configure`: that writes
+# $BETTERWRIGHT_HOME/config.json, a per-machine file a deploy cannot reproduce.
+# BETTERWRIGHT_CHROMIUM_PATH does the same job from the environment the gateway
+# already controls, so the machine is fully described by this repo. It points at
+# nixpkgs chromium because the managed BetterChromium is a generic linux-x64 ELF
+# NixOS cannot exec; betterwright then treats it as its managed build, which
+# means the fork's fingerprint patches are silently absent (the guard proxy
+# still applies). Verified with an MCP browser_doctor call under `env -i`.
 mcp_servers:
   betterwright:
     command: /run/current-system/sw/bin/betterwright
     args:
       - mcp
+    env:
+      BETTERWRIGHT_CHROMIUM_PATH: /run/current-system/sw/bin/chromium
