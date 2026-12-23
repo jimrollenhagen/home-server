@@ -31,7 +31,20 @@
   '';
 
   # The workstation for the flake. Everything else it needs is in guest.nix.
-  environment.systemPackages = with pkgs; [ git nix-output-monitor openssh ];
+  # git/nom/ssh for deploys and checkouts. The last two serve the BetterWright
+  # MCP browser that hermes/config.yaml registers:
+  #   * betterwright is packaged in packages/betterwright (from the npm
+  #     tarball, run under Node — not the upstream `bun add -g`, which would
+  #     live in /home/agent and rot outside the flake);
+  #   * chromium is its browser, because the managed BetterChromium is a
+  #     generic linux-x64 ELF that NixOS can't exec.
+  environment.systemPackages = with pkgs; [
+    git
+    nix-output-monitor
+    openssh
+    chromium
+    (pkgs.callPackage ../../packages/betterwright { })
+  ];
 
   # Building NixOS closures needs more store than a service guest.
   nix.settings.auto-optimise-store = true;

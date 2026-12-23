@@ -2489,3 +2489,24 @@ webapp:
   enabled: true
   host: "127.0.0.1"
   port: 9120
+
+# =============================================================================
+# MCP servers
+# =============================================================================
+# BetterWright (betterwright.com): a persistent, policy-guarded Playwright
+# browser served over MCP (browser, browser_batch, browser_login, ...).
+# Declared here rather than via `hermes mcp add` because this config file is
+# nix-managed and the CLI refuses to write to it.
+#
+# The binary comes from packages/betterwright, so it is on the system PATH and
+# pinned by the flake. One thing it does NOT get from the flake: its browser
+# backend lives in ~/.betterwright/config.json and points at nixpkgs `chromium`
+# (the managed BetterChromium is a generic linux-x64 ELF NixOS cannot exec —
+# no fingerprint patches, but the guard proxy still applies). That is set once
+# per machine with:
+#   betterwright configure --browser /run/current-system/sw/bin/chromium
+mcp_servers:
+  betterwright:
+    command: /run/current-system/sw/bin/betterwright
+    args:
+      - mcp
