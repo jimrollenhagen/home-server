@@ -41,7 +41,7 @@
     # This placeholder is deliberately invalid: until it is replaced, every agent
     # gets 401s and the UI stays empty, which is the failure you want (loud)
     # rather than a silent one.
-    otelIngestKey = "REPLACE-WITH-CLICKSTACK-INGESTION-KEY";
+    otelIngestKey = "68b8bef6-8ae2-4564-9c96-563adae2c063";
 
     # DNS name for the reverse proxy
     domain = "rollenhagen.me";
