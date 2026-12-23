@@ -1492,6 +1492,24 @@ platform_toolsets:
   google_chat: [hermes-google_chat]
 
 # =============================================================================
+# Home channel (this deployment)
+# =============================================================================
+# The Slack DM with @klaus is the home channel: cron results, briefs and gateway
+# notices land there. It is set here, not with `/sethome`, because the NixOS
+# module copies this file over HERMES_HOME/config.yaml on every activation —
+# anything /sethome persists is discarded on the next deploy, which is why the
+# gateway would occasionally ask for a home channel again after a rebuild.
+# `chat_id` is the DM conversation id (D…), not a thread: deliveries stay in the
+# DM and per-job `attach_to_session` decides threading.
+platforms:
+  slack:
+    enabled: true
+    home_channel:
+      platform: slack
+      chat_id: "D0CUCMDVCC9"
+      name: "klaus DM"
+
+# =============================================================================
 # Gateway Platform Settings
 # =============================================================================
 # Optional per-platform messaging settings.

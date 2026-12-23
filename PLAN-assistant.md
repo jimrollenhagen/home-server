@@ -146,6 +146,23 @@ are instructions in SOUL.md), no Activity dashboard, no phone calls.
   `[SILENT]` when everything found has already been reported; the 07:00 run on
   the 21st was correctly silent.
 
+## 2026-12-23: home channel is now repo config
+
+- Earlier note said the DM home channel came from gateway state and
+  `SLACK_HOME_CHANNEL` was not needed. That was wrong for the long run: `/sethome`
+  persists into `HERMES_HOME/config.yaml`, and the module overwrites that file
+  from `hermes/config.yaml` on every activation — so every deploy dropped the
+  home channel and the gateway asked for one again.
+- Fixed in `hermes/config.yaml`: `platforms.slack.home_channel` =
+  `{platform: slack, chat_id: D0CUCMDVCC9, name: "klaus DM"}` with
+  `platforms.slack.enabled: true`. Verified with the real loader
+  (`load_gateway_config`): slack enabled, home resolves to the DM. `deliver:
+  slack` jobs and gateway notices now have a home channel that survives
+  deploys. Do not run `/sethome` instead — it writes to the same file the module
+  owns.
+- Note the `platforms:` block is otherwise entirely commented out in that file;
+  this is the only live addition.
+
 ## Open questions
 
 - The assistant's name. The Slack app is installed as **@klaus** — if that is
