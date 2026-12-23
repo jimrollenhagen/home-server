@@ -2509,6 +2509,12 @@ webapp:
 # NixOS cannot exec; betterwright then treats it as its managed build, which
 # means the fork's fingerprint patches are silently absent (the guard proxy
 # still applies). Verified with an MCP browser_doctor call under `env -i`.
+#
+# One precedence trap, measured rather than assumed: a `browser.default` entry in
+# $BETTERWRIGHT_HOME/config.json beats this variable, so running
+# `betterwright configure --browser …` on the box silently overrides the flake
+# (and a stale value there fails every launch). Do not run it; if a browser
+# misbehaves, check that file first. Everything the flake needs is here.
 mcp_servers:
   betterwright:
     command: /run/current-system/sw/bin/betterwright
